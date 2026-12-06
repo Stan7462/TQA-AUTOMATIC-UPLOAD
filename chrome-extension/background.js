@@ -467,20 +467,30 @@ async function reportFollowUp(qc, photos) {
 async function reportSavedObservation(qc, tabId, checkpoint) {
   await setRun({stage:"reporting",message:`Catalyst saved job ${qc.jobNumber}; reporting the confirmed save to TQA`});
   let reference = qc.outcome === "fail" ? checkpoint.externalReference : checkpoint.externalReference || checkpoint.jobId;
+  let observationLookupWarning = null;
   if (qc.outcome === "fail" && !checkpoint.externalReference) {
-    // A saved Fail is not enough to unlock its future correction. Keep the run
-    // in review until its completed observation ID is verified and persisted.
-    if (!checkpoint.technicianName) throw new Error("Catalyst saved the failed QC, but its technician name is missing. Verify the completed observation before continuing.");
-    await navigate(tabId, OBSERVATIONS_URL);
-    const found = await pageCommand(tabId,"FIND_COMPLETED_OBSERVATION",{jobNumber:qc.jobNumber,techId:qc.techId,technicianName:checkpoint.technicianName},60000);
-    reference = /^\d+$/.test(found?.observationId || "") ? found.observationId : await waitForObservationId(tabId);
-    if (!/^\d+$/.test(reference || "")) throw new Error("Catalyst saved the failed QC, but its completed observation ID could not be verified. Use Confirm already uploaded to retry the lookup.");
+    // The Observation Saved toast confirms the Fail itself. Recovering the
+    // completed observation ID is useful for a later correction, but Catalyst's
+    // Observations search is not reliable enough to block the remaining queue.
+    try {
+      if (!checkpoint.technicianName) throw new Error("Catalyst did not expose the technician name needed for the completed-observation search.");
+      await navigate(tabId, OBSERVATIONS_URL);
+      const found = await pageCommand(tabId,"FIND_COMPLETED_OBSERVATION",{jobNumber:qc.jobNumber,techId:qc.techId,technicianName:checkpoint.technicianName},60000);
+      reference = /^\d+$/.test(found?.observationId || "") ? found.observationId : await waitForObservationId(tabId);
+      if (!/^\d+$/.test(reference || "")) throw new Error("Catalyst did not return a numeric completed observation ID.");
+    } catch (error) {
+      observationLookupWarning = safeError(error);
+      reference = undefined;
+      await logEvent("info", "observation ID", `Job ${qc.jobNumber}: Catalyst confirmed the failed QC was saved, but its completed observation ID was not found. Continuing the queue; link the observation when its correction is ready. ${observationLookupWarning}`);
+    }
   }
   if (reference) await recovery(qc.id,{externalReference:reference});
   const uploaded = await report(qc.id,"uploaded",reference,qc.outcome === "fail" ? "After the Fact" : checkpoint.observationType);
   if (uploaded.uploadStatus !== "uploaded") throw new Error("TQA did not confirm uploaded status.");
   await recovery(qc.id,null);
-  await setRun({stage:"uploaded",message:`Job ${qc.jobNumber}: Catalyst save confirmed and TQA updated`});
+  await setRun({stage:"uploaded",message:observationLookupWarning
+    ? `Job ${qc.jobNumber}: failed QC saved and TQA updated. Its correction will need the completed Catalyst observation ID linked before upload.`
+    : `Job ${qc.jobNumber}: Catalyst save confirmed and TQA updated`});
   return {status:"uploaded",jobNumber:qc.jobNumber};
 }
 
