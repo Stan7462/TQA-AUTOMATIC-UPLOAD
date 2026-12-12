@@ -214,6 +214,8 @@ function QcRequirements({ monthlyGoal }: { monthlyGoal: number }) {
 }
 
 export default function QcSubmission({ signedInTechId }: { signedInTechId: string }) {
+  const screenshotInput = useRef<HTMLInputElement>(null);
+  const cameraStarting = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
@@ -387,11 +389,56 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") stopCamera(); };
     window.addEventListener("keydown", onKeyDown);
     const preview = video.current;
-    if (preview && stream.current) {
-      preview.srcObject = stream.current;
-      void preview.play().catch(() => { stopCamera(); setError("The camera could not start. Close other camera apps and try again."); });
+    const media = stream.current;
+    let active = true;
+    let frameRequest: number | undefined;
+    let paintRequest = 0;
+    let startupTimer: number | undefined;
+    const isCurrent = () => active && stream.current === media;
+    const showPreview = () => {
+      if (!isCurrent() || !preview?.videoWidth || !preview.videoHeight) return;
+      // Let the fullscreen video layout settle before revealing its first frame.
+      paintRequest = window.requestAnimationFrame(() => {
+        paintRequest = window.requestAnimationFrame(() => {
+          if (!isCurrent()) return;
+          window.clearTimeout(startupTimer);
+          setCameraReady(true);
+        });
+      });
+    };
+    if (preview && media) {
+      preview.srcObject = media;
+      startupTimer = window.setTimeout(() => {
+        if (!isCurrent()) return;
+        stopCamera();
+        setError("The camera preview did not start. Please open the camera again.");
+      }, 20_000);
+      if (typeof preview.requestVideoFrameCallback === "function") {
+        frameRequest = preview.requestVideoFrameCallback(showPreview);
+      }
+      void preview.play().then(() => {
+        if (!isCurrent() || typeof preview.requestVideoFrameCallback === "function") return;
+        // Older browsers: wait for playback and a decoded frame, not metadata alone.
+        const waitForFrame = () => {
+          if (!isCurrent()) return;
+          if (preview.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && preview.videoWidth && preview.videoHeight) showPreview();
+          else paintRequest = window.requestAnimationFrame(waitForFrame);
+        };
+        waitForFrame();
+      }).catch(() => {
+        if (!isCurrent()) return;
+        stopCamera();
+        setError("The camera could not start. Close other camera apps and try again.");
+      });
     }
-    return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", onKeyDown); };
+    return () => {
+      active = false;
+      window.clearTimeout(startupTimer);
+      window.cancelAnimationFrame(paintRequest);
+      if (frameRequest !== undefined) preview?.cancelVideoFrameCallback(frameRequest);
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [cameraOn]);
   useEffect(() => {
     let controller: AbortController | null = null;
@@ -624,10 +671,11 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
   }
 
   async function startCamera() {
-    if (screenshotProcessing.current) return;
+    if (cameraStarting.current || cameraOn || busy || taking || logoutBusy || clearingDraft.current || screenshotProcessing.current || photos.length >= maxPhotos) return;
     setError("");
     if (!validTechId) { setError("Sign in again before taking QC photos."); return; }
     if (!navigator.mediaDevices?.getUserMedia) { setError("This browser cannot open the camera. Use a current browser on your phone."); return; }
+    cameraStarting.current = true;
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
       stream.current = media;
@@ -644,6 +692,7 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
       setCameraZoom(1);
       setCameraOn(true);
     } catch { stopCamera(); setError("Allow camera access in your browser, then try again."); }
+    finally { cameraStarting.current = false; }
   }
 
   async function toggleTorch() {
@@ -673,7 +722,7 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
   }
 
   async function takePhoto() {
-    if (Date.now() < pinchCooldownUntil.current || !video.current?.videoWidth || !stream.current || taking || torchChanging.current || screenshotProcessing.current || photos.length >= maxPhotos) return;
+    if (!cameraReady || Date.now() < pinchCooldownUntil.current || !video.current?.videoWidth || !stream.current || taking || torchChanging.current || screenshotProcessing.current || photos.length >= maxPhotos) return;
     if (!draftRef.current!.location && !locationRequest.current) void captureQcLocation();
     setTaking(true); setError(""); setCaptured(null); setFlash((current) => current + 1);
     try {
@@ -800,20 +849,21 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
       </dialog>
       {resetMessage && <p className="qc-reset-status" role="status">{resetMessage}</p>}
       {logoutError && <p className="form-error" role="alert">{logoutError}</p>}
-      <MonthlyGoalProgress approved={approvedQcs} goal={monthlyGoal} due={deadline ? deadline.date.toLocaleDateString(undefined, { month: "long", day: "numeric" }) : "on the 21st"} error={!validTechId ? "Sign in again to see QCs remaining" : progressError ? "Approved QC progress is unavailable. Try again shortly." : undefined}/>
+      <MonthlyGoalProgress approved={approvedQcs} goal={monthlyGoal} due={deadline ? deadline.date.toLocaleDateString(undefined, { month: "long", day: "numeric" }) : "on the 21st"} error={!validTechId ? "Sign in again to see QCs remaining" : progressError ? "Approved QC progress is unavailable. Try again shortly." : undefined} onOpen={()=>void navigateToQcPage('/profile?view=all')} disabled={busy || taking || processingScreenshot || logoutBusy || cameraOn}/>
       {submitted ? <div className="qc-success" role="status"><Check size={34}/><h2>Sent for review</h2><p>Your QC was submitted for approval.</p><button className="button dark" onClick={() => setSubmitted(false)}>Start another QC</button></div> : <>
         <div className="qc-step-timeline">
         <section className="qc-step qc-live-step">
-          <div className="qc-step-marker"><span>1</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">1</span>Live QC photos</h2><p>Take the required live photos.</p></div>
+          <div className="qc-step-marker"><span>1</span></div><div className="qc-step-card qc-whole-card-action"><button type="button" className="qc-card-hit-target" aria-label="Open live camera from photo card" disabled={busy || taking || processingScreenshot || logoutBusy || cameraOn || photos.length >= maxPhotos} onClick={()=>void startCamera()}/><div className="qc-step-heading"><h2><span className="qc-compact-step-number">1</span>Live QC photos</h2><p>Take the required live photos.</p></div>
           <button type="button" className="viewfinder qc-viewfinder is-off qc-camera-entry" onClick={() => void startCamera()} disabled={busy || processingScreenshot || photos.length >= maxPhotos} aria-label={photos.length >= maxPhotos ? `Maximum of ${maxPhotos} live photos reached` : "Open live camera"}><span className="camera-placeholder"><Camera size={32}/><span>{photos.length >= maxPhotos ? `${maxPhotos} photos ready. Remove one to retake.` : correctionMode ? "Take the corrected-area photos needed for this follow-up" : "Tap to take live photos"}</span></span></button>
           {(screenshot || photos.length > 0) && <div className="qc-photo-grid qc-photo-gallery" data-photo-gallery>{screenshot && <div className="qc-photo qc-screenshot-photo"><ImagePreview blob={screenshot} alt="Account screenshot"/><span>Account</span></div>}{photos.map((photo, index) => <div className="qc-photo" key={index}><ImagePreview blob={photo} alt={`Live QC photo ${index + 1}`}/><button type="button" className="qc-remove-photo" aria-label={`Remove photo ${index + 1}`} disabled={busy || taking || processingScreenshot} onClick={() => removePhoto(index)}><Trash2 size={16}/></button><span>{index + 1}</span></div>)}</div>}
           {(photos.length > 0 || locationChecking) && <div className={`qc-location-capture ${location?.status ?? "checking"}`} role="status"><MapPin size={15}/><span>{locationChecking ? "Checking location…" : location?.status === "verified" ? `Location captured · ±${Math.round(location.accuracy)} m` : "Location unavailable"}</span>{location?.status === "unavailable" && !locationChecking && <button type="button" disabled={busy || taking} onClick={() => void captureQcLocation(true)}>Retry</button>}</div>}
           </div></section>
-        {!inspectionCorrection && <section className="qc-step qc-setup-step qc-screenshot-step"><div className="qc-step-marker"><span>2</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">2</span>Account screenshot</h2><p>The job number will be read automatically.</p></div><label className="qc-file-picker qc-screenshot-button"><ImagePlus size={25}/><span>{processingScreenshot ? screenshotReading > 0 ? `Reading job number ${screenshotReading}%` : "Starting job-number scan…" : screenshot ? "Replace screenshot" : "Upload screenshot"}</span><input type="file" accept="image/*" aria-label="Account screenshot from phone" disabled={busy || taking || processingScreenshot} onChange={(event) => { void chooseScreenshot(event.target.files?.[0]); event.target.value = ""; }} /></label>{screenshotReadingMessage && <p className={`qc-ocr-status${processingScreenshot ? " is-reading" : ""}`} role="status">{screenshotReadingMessage}</p>}</div></section>}
+        {!inspectionCorrection && <section className="qc-step qc-setup-step qc-screenshot-step"><div className="qc-step-marker"><span>2</span></div><div className="qc-step-card qc-whole-card-action"><button type="button" className="qc-card-hit-target" aria-label="Choose account screenshot from screenshot card" disabled={busy || taking || processingScreenshot || logoutBusy || cameraOn} onClick={()=>screenshotInput.current?.click()}/><div className="qc-step-heading"><h2><span className="qc-compact-step-number">2</span>Account screenshot</h2><p>The job number will be read automatically.</p></div><label className="qc-file-picker qc-screenshot-button"><ImagePlus size={25}/><span>{processingScreenshot ? screenshotReading > 0 ? `Reading job number ${screenshotReading}%` : "Starting job-number scan…" : screenshot ? "Replace screenshot" : "Upload screenshot"}</span><input ref={screenshotInput} type="file" accept="image/*" aria-label="Account screenshot from phone" disabled={busy || taking || processingScreenshot} onChange={(event) => { void chooseScreenshot(event.target.files?.[0]); event.target.value = ""; }} /></label>{screenshotReadingMessage && <p className={`qc-ocr-status${processingScreenshot ? " is-reading" : ""}`} role="status">{screenshotReadingMessage}</p>}</div></section>}
         <section className="qc-step qc-setup-step"><div className="qc-step-marker"><span>3</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">3</span>Job number</h2><p>{inspectionCorrection ? `Supervisor inspection · ${draftRef.current?.accountNumber ? "Account " + draftRef.current.accountNumber : draftRef.current?.address}. Job number is optional.` : "Check the scanned number or enter up to 6 digits."}</p></div><div className="qc-job-field"><span aria-hidden="true">#</span><input className="qc-tech-id" aria-label="Job number" placeholder="Enter job number" autoComplete="off" inputMode="numeric" pattern="[0-9]*" value={jobNumber} maxLength={6} disabled={busy || taking || processingScreenshot} onChange={(event) => changeJobNumber(event.target.value)} onBlur={saveJobNumberNow} /></div></div></section>
         </div>
         <div className={`qc-fullscreen-camera${cameraOn ? " active" : ""}`} role={cameraOn ? "dialog" : undefined} aria-modal={cameraOn ? "true" : undefined} aria-label="Live QC camera" aria-hidden={!cameraOn} onTouchStart={(event) => beginPinch(event.touches)} onTouchMove={(event) => movePinch(event.touches)} onTouchEnd={(event) => { if (pinch.current) pinchCooldownUntil.current = Date.now() + 350; if (event.touches.length < 2) pinch.current = null; }} onTouchCancel={() => { pinch.current = null; }}>
-          <video ref={video} autoPlay muted playsInline className="qc-fullscreen-video" aria-label="Live camera preview" onLoadedMetadata={() => setCameraReady(true)} onPlaying={() => setCameraReady(true)} style={{ transform: `scale(${cameraZoom})` }} />
+          <video ref={video} autoPlay muted playsInline className={`qc-fullscreen-video${cameraReady ? " is-ready" : ""}`} aria-label="Live camera preview" style={{ transform: `scale(${cameraZoom})` }} />
+          {cameraOn && !cameraReady && <div className="qc-camera-loading" role="status"><Camera size={32} aria-hidden="true"/><span>Opening camera…</span></div>}
           {flash > 0 && <div key={flash} className="camera-shutter-flash" aria-hidden="true"/>}
           {captured && <div className="qc-capture-fly" key={captured.number}><ImagePreview blob={captured.blob} alt="Just captured QC photo" interactive={false}/></div>}
           {torchSupported && <button type="button" className={`qc-camera-torch${torchOn ? " is-on" : ""}`} onClick={() => void toggleTorch()} disabled={!cameraReady || torchBusy || taking} aria-pressed={torchOn} aria-label={torchOn ? "Turn flashlight off" : "Turn flashlight on"}>{torchOn ? <Flashlight size={19}/> : <FlashlightOff size={19}/>}<span>{torchBusy ? "Switching…" : torchOn ? "Flashlight on" : "Flashlight off"}</span></button>}
