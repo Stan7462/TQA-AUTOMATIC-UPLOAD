@@ -10,6 +10,8 @@ export type QcDraft = {
   redoChanged: boolean;
   jobNumber: string;
   address?: string | null;
+  accountNumber?: string | null;
+  inspectedBy?: string | null;
   screenshot: Blob | null;
   photos: Blob[];
   location: QcLocation | null;
@@ -140,7 +142,9 @@ export async function readQcDraft(techId: string): Promise<QcDraft | null> {
     redoSourceId: draft.redoSourceId ?? null,
     redoChanged: draft.redoChanged ?? false,
     jobNumber: draft.jobNumber!,
-    address: screenshot ? normalizeAddress(draft.address) : null,
+    address: screenshot || draft.inspectedBy ? normalizeAddress(draft.address) : null,
+    accountNumber: draft.accountNumber,
+    inspectedBy: draft.inspectedBy,
     screenshot,
     photos,
     location: normalizeQcLocation(draft.location),
@@ -169,6 +173,8 @@ export async function writeQcDraft(draft: QcDraft): Promise<void> {
     redoChanged: draft.redoChanged,
     jobNumber: draft.jobNumber,
     address: normalizeAddress(draft.address),
+    accountNumber: draft.accountNumber,
+    inspectedBy: draft.inspectedBy,
     screenshot: draft.screenshot ? await storeImage(draft.screenshot) : null,
     photos: await Promise.all(draft.photos.map(storeImage)),
     location: draft.location,

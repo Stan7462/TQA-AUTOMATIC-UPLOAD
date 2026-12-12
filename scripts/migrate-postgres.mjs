@@ -90,6 +90,11 @@ async function upgradeJobNumberChanges(client) {
   if (!(await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='qc_job_number_changes'")).rows.length) await client.query(readFileSync(new URL('../postgres/migrations/0013_qc_job_number_changes.sql',import.meta.url),'utf8'));
   await client.query('INSERT INTO tqa_postgres_migrations VALUES($1,$2,$3)', ['0013',Date.now(),'{}']);
 }
+async function upgradeSupervisorInspections(client) {
+  if ((await client.query("SELECT 1 FROM tqa_postgres_migrations WHERE version='0014'")).rows.length) return;
+  await client.query(readFileSync(new URL('../postgres/migrations/0014_supervisor_inspections.sql',import.meta.url),'utf8'));
+  await client.query('INSERT INTO tqa_postgres_migrations VALUES($1,$2,$3)', ['0014',Date.now(),'{}']);
+}
 export async function migratePostgres() {
   const directory=resolve(process.env.TQA_DATA_DIR || '.tqa-data');
   if(!existsSync(join(directory,'secrets.json'))) throw new Error('Existing application encryption secrets are required before database migration.');
@@ -114,6 +119,7 @@ export async function migratePostgres() {
       await upgradeTeamWatchDefaults(client);
       await upgradeQcDeletion(client);
       await upgradeJobNumberChanges(client);
+    await upgradeSupervisorInspections(client);
       await client.query('COMMIT');
       console.log('PostgreSQL schema is current. SQLite is no longer used by the app.');
       return;
@@ -157,6 +163,7 @@ export async function migratePostgres() {
     await upgradeTeamWatchDefaults(client);
     await upgradeQcDeletion(client);
       await upgradeJobNumberChanges(client);
+    await upgradeSupervisorInspections(client);
     await client.query('COMMIT');
     writeFileSync(join(backupDirectory,'verification.json'),JSON.stringify(report,null,2),{mode:0o600});
     console.log('PostgreSQL migration verified (row counts and SHA-256 of every column):',JSON.stringify(Object.fromEntries(Object.entries(report).map(([t,v])=>[t,v.count]))));

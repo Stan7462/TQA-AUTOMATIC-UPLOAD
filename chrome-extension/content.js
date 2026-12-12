@@ -49,6 +49,7 @@
     return {
       jobId: (byColumn(["jobid", "internaljobid", "catalystjobid"]) || linkedJobId || values[0] || "").replace(/\D/g, ""),
       jobNumber,
+      accountNumber: byColumn(["accountnumber", "accountno", "accountnum", "acctnumber", "acctno"]),
       techId
     };
   }
@@ -59,7 +60,7 @@
       .filter((row) => row.jobId || row.jobNumber === String(expectedJobNumber));
   }
 
-  async function findJob(jobNumber, techId = "") {
+  async function findJob(jobNumber, techId = "", accountNumber = "") {
     if (!location.pathname.endsWith("/jobs")) throw new Error("Open the Catalyst Jobs Pool first.");
     const radios = await waitFor(() => {
       const options = [...document.querySelectorAll("input[type='radio']")];
@@ -68,8 +69,8 @@
     pageLog("info", "job search", `Found ${radios.length} search mode radios; selecting Account/Job Search.`);
     if (!radios[1].checked) radios[1].click();
     const input = await waitFor(() => document.querySelector("#job-no") || [...document.querySelectorAll("input")].find((el) => /account\/job/i.test(el.placeholder || "")), "Account/Job No field");
-    nativeValue(input, String(jobNumber));
-    pageLog("info", "job search", `Entered job number ${jobNumber}; field now reads ${input.value}.`);
+    nativeValue(input, String(accountNumber || jobNumber));
+    pageLog("info", "job search", `Entered ${accountNumber ? "account number " + accountNumber : "job number " + jobNumber}; field now reads ${input.value}.`);
     const search = buttons().find((item) => /\bSearch\b/i.test(clean(item.textContent)));
     if (!search) throw new Error("Catalyst Search button was not found.");
     const rowSignature = (rows) => rows.map((row) => `${row.jobId}|${row.jobNumber}|${row.techId}`).sort().join(";");
@@ -83,7 +84,7 @@
       const count = /Rows:\s*(\d+)(?:\s+of\s+(\d+))?/i.exec(text);
       const list = gridRows(String(jobNumber), String(techId));
       const same = (left, right) => clean(left).toUpperCase() === clean(right).toUpperCase();
-      const exact = list.filter((row) => same(row.jobNumber, jobNumber) && (!techId || same(row.techId, techId)));
+      const exact = list.filter((row) => (accountNumber ? clean(row.accountNumber).replace(/[\s-]/g, "") === String(accountNumber).replace(/[\s-]/g, "") && (!jobNumber || same(row.jobNumber,jobNumber)) : same(row.jobNumber, jobNumber)) && (!techId || same(row.techId, techId)));
       if (exact.length) {
         if (exact.some((row) => !row.jobId)) throw new Error(`Catalyst displayed job ${jobNumber}, but its internal Job ID column could not be read.`);
         return { list, total: count ? Number(count[2] || count[1]) : list.length };
@@ -440,7 +441,7 @@
     (async () => {
       switch (message.command) {
         case "PING": return { url: location.href };
-        case "FIND_JOB": return findJob(message.jobNumber, message.techId);
+        case "FIND_JOB": return findJob(message.jobNumber, message.techId, message.accountNumber);
         case "INSPECT_OBSERVATION": return inspectObservation(message.jobNumber, message.techId);
         case "PREPARE": return prepare(message.jobNumber, message.techId, message.observationType);
         case "UPLOAD_PHOTO": return uploadPhoto(message.base64, message.fileName);

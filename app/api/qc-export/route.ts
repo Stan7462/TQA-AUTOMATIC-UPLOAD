@@ -30,7 +30,7 @@ async function* exportImages(rows: ExportQc[]): AsyncGenerator<ZipEntry> {
     const modifiedAt = new Date(row.submittedAt);
     const job = `Job-${safeName(row.jobNumber)}`;
     const photos = [
-      { id: row.screenshotId, name: `${job}__00-account-screenshot.jpg` },
+      ...(row.screenshotId ? [{ id: row.screenshotId, name: `${job}__00-account-screenshot.jpg` }] : []),
       ...row.photoIds.map((id, index) => ({ id, name: `${job}__${String(index + 1).padStart(2, "0")}-live-photo.jpg` })),
     ];
     for (const photo of photos) {
@@ -61,12 +61,12 @@ async function prepareExport(request: Request): Promise<{ rows: ExportQc[]; file
       if (!Array.isArray(photoIds) || !photoIds.every((id) => typeof id === "string")) throw new Error("Invalid QC photo list");
       return { ...row, photoIds, folder: exportFolder(row) };
     });
-    const photoCount = rows.reduce((sum, row) => sum + 1 + row.photoIds.length, 0);
+    const photoCount = rows.reduce((sum, row) => sum + (row.screenshotId?1:0) + row.photoIds.length, 0);
     if (photoCount > 65000) return Response.json({ error: "Too many photos for one download. Choose a fiscal month." }, { status: 413 });
     // Check the archive before starting the download so a missing image cannot yield a partial ZIP.
     let totalBytes = 0;
     for (const row of rows) {
-      for (const id of [row.screenshotId, ...row.photoIds]) {
+      for (const id of [...(row.screenshotId?[row.screenshotId]:[]), ...row.photoIds]) {
         const size = await env.BUCKET.size(`captures/${id}`);
         if (size === null) return Response.json({ error: `A photo for job ${row.jobNumber} is missing. Please check this QC before exporting.` }, { status: 409 });
         totalBytes += size + 300; // ZIP headers and names.

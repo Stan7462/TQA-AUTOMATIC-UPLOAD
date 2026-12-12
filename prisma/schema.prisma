@@ -50,6 +50,8 @@ model QcSubmission {
   techId                 String  @map("tech_id")
   jobNumber              String  @default("") @map("job_number")
   address                String?
+  accountNumber          String? @map("account_number")
+  inspectedBy            String? @map("inspected_by")
   screenshotId           String  @map("screenshot_id")
   photoIds               String  @map("photo_ids")
   status                 String  @default("pending")
@@ -94,6 +96,8 @@ model QcSubmissionAttempt {
   techId                 String  @map("tech_id")
   jobNumber              String  @map("job_number")
   address                String?
+  accountNumber          String? @map("account_number")
+  inspectedBy            String? @map("inspected_by")
   screenshotId           String  @map("screenshot_id")
   photoIds               String  @map("photo_ids")
   status                 String

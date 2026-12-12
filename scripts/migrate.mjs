@@ -109,6 +109,7 @@ reconcileRuntimeMigration("0027_feedback_acknowledgment.sql", "20261101000000_fe
 reconcileRuntimeMigration("0028_team_watch_defaults.sql", "20261102000000_team_watch_defaults", "push_company_preferences", ["watch_upload_enabled", "watch_fixed_enabled", "watch_upload_since", "watch_fixed_since"]);
 reconcileRuntimeMigration("0029_qc_deletion.sql", "20261109000000_qc_deletion", "qc_deletions", ["tenant_id", "root_submission_id", "deleted_at"]);
 reconcileRuntimeMigration("0030_qc_job_number_changes.sql", "20261109010000_qc_job_number_changes", "qc_job_number_changes", ["tenant_id", "old_job_number", "new_job_number"]);
+reconcileRuntimeMigration("0031_supervisor_inspections.sql", "20261211000000_supervisor_inspections", "qc_submissions", ["account_number", "inspected_by"]);
 runPrisma("migrate", "deploy");
 
 }

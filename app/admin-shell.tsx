@@ -3,7 +3,7 @@ import CompanyAccessBanner from "@/app/company-access-banner";
 import AdminNav from "@/app/admin-nav";
 import AdminSignOut from "@/app/admin-sign-out";
 
-type AdminPage = "records" | "approvals" | "history" | "settings";
+type AdminPage = "records" | "approvals" | "history" | "settings" | "inspect";
 
 export default function AdminShell({ active, children }: { active: AdminPage; children: ReactNode }) {
   return <div className="app admin-dark">

@@ -42,11 +42,11 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => null) as UploadBody | null;
   const techId = normalizeTechId(body?.techId);
-  const jobNumber = typeof body?.jobNumber === "string" ? body.jobNumber.trim() : "";
-  const address = normalizeAddress(body?.address);
+  let jobNumber = typeof body?.jobNumber === "string" ? body.jobNumber.trim() : "";
+  const requestedAddress = normalizeAddress(body?.address);
   const submissionId = body?.submissionId;
   const redoSourceId = body?.redoSourceId == null ? null : body.redoSourceId;
-  if (!techId || !/^\d{1,6}$/.test(jobNumber) || typeof submissionId !== "string" || !/^[0-9a-f-]{36}$/.test(submissionId)) {
+  if (!techId || (jobNumber !== "" && !/^\d{1,6}$/.test(jobNumber)) || typeof submissionId !== "string" || !/^[0-9a-f-]{36}$/.test(submissionId)) {
     return Response.json({ error: "Enter a job number using 1 to 6 digits." }, { status: 400 });
   }
   if (redoSourceId !== null && (typeof redoSourceId !== "string" || !/^[0-9a-f-]{36}$/.test(redoSourceId) || redoSourceId === submissionId)) return Response.json({ error: "This rejected QC cannot be redone." }, { status: 400 });
@@ -63,6 +63,14 @@ export async function POST(request: Request) {
   if (prior) return prior.techId === techId && prior.jobNumber === jobNumber
     ? Response.json({ complete: true }, { headers: { "Cache-Control": "no-store" } })
     : Response.json({ error: "Submission ID already used." }, { status: 409 });
+
+  const currentMonth = fiscalMonthBounds(fiscalMonthKey());
+  const redoSource = redoSourceId ? await env.DB.prepare("SELECT id, COALESCE(root_submission_id, id) AS rootSubmissionId, attempt_number AS attemptNumber, catalyst_observation_id AS catalystObservationId, job_number AS sourceJobNumber, inspected_by AS inspectedBy, account_number AS accountNumber, address FROM qc_submissions WHERE tenant_id = ? AND id = ? AND tech_id = ? AND status = 'rejected' AND correction_pending = 0 AND submitted_at >= ? AND submitted_at < ?").bind(session.tenantId, redoSourceId, techId, currentMonth.start, currentMonth.end).first<{ id: string; rootSubmissionId: string; attemptNumber: number;catalystObservationId:string|null;inspectedBy:string|null;accountNumber:string|null;address:string|null;sourceJobNumber:string }>() : null;
+  if (redoSourceId && !redoSource) return Response.json({ error: "This rejected QC is no longer available to redo. Refresh your rejected QCs and try again." }, { status: 409 });
+  const inspectionRedo = Boolean(redoSource?.inspectedBy);
+  if (inspectionRedo && !jobNumber && redoSource?.sourceJobNumber) jobNumber = redoSource.sourceJobNumber;
+  if (!jobNumber && !inspectionRedo) return Response.json({error:"Enter a job number using 1 to 6 digits."},{status:400});
+  const address = inspectionRedo ? redoSource!.address : requestedAddress;
 
   if (body?.action === "photo") {
     if (!Number.isInteger(body.slot) || (body.slot as number) < 0 || (body.slot as number) > 10 || typeof body.image !== "string" || body.image.length > 350_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.image)) {
@@ -90,13 +98,10 @@ export async function POST(request: Request) {
   }
   const photoCount = body.photoCount as number;
   const location = normalizeQcLocation(body.location) ?? { status: "unavailable" as const, capturedAt: Date.now() };
-  const currentMonth = fiscalMonthBounds(fiscalMonthKey());
-  const redoSource = redoSourceId ? await env.DB.prepare("SELECT id, COALESCE(root_submission_id, id) AS rootSubmissionId, attempt_number AS attemptNumber, catalyst_observation_id AS catalystObservationId FROM qc_submissions WHERE tenant_id = ? AND id = ? AND tech_id = ? AND status = 'rejected' AND correction_pending = 0 AND submitted_at >= ? AND submitted_at < ?").bind(session.tenantId, redoSourceId, techId, currentMonth.start, currentMonth.end).first<{ id: string; rootSubmissionId: string; attemptNumber: number;catalystObservationId:string|null }>() : null;
-  if (redoSourceId && !redoSource) return Response.json({ error: "This rejected QC is no longer available to redo. Refresh your rejected QCs and try again." }, { status: 409 });
   const rows = await env.DB.prepare("SELECT slot, image FROM qc_upload_photos WHERE tenant_id = ? AND submission_id = ? AND tech_id = ? ORDER BY slot")
     .bind(session.tenantId, submissionId, techId).all<{ slot: number; image: Uint8Array }>();
-  const images = Array.from({ length: photoCount + 1 }, (_, slot) => rows.results.find((row) => row.slot === slot)?.image);
-  if (images.some((image, index) => !image || !validJpeg(image, index === 0 ? MAX_SCREENSHOT_BYTES : MAX_LIVE_PHOTO_BYTES))) return Response.json({ error: "One or more pictures did not reach the server. Tap Submit again to resume." }, { status: 409 });
+  const images = Array.from({ length: photoCount + (inspectionRedo ? 0 : 1) }, (_, index) => rows.results.find((row) => row.slot === index + (inspectionRedo ? 1 : 0))?.image);
+  if (images.some((image, index) => !image || !validJpeg(image, index === 0 && !inspectionRedo ? MAX_SCREENSHOT_BYTES : MAX_LIVE_PHOTO_BYTES))) return Response.json({ error: "One or more pictures did not reach the server. Tap Submit again to resume." }, { status: 409 });
 
   const now = Date.now();
   const ids = images.map(() => photoId(now));
@@ -106,7 +111,7 @@ export async function POST(request: Request) {
       const key = "captures/" + ids[index];
       await env.BUCKET.put(key, images[index]!, {
         httpMetadata: { contentType: "image/jpeg" },
-        customMetadata: { tenantId: session.tenantId, techId, submissionId, kind: index === 0 ? "account-screenshot" : "live-photo", submittedAt: new Date(now).toISOString() },
+        customMetadata: { tenantId: session.tenantId, techId, submissionId, kind: index === 0 && !inspectionRedo ? "account-screenshot" : "live-photo", submittedAt: new Date(now).toISOString() },
       });
       uploaded.push(key);
     }
@@ -115,10 +120,10 @@ export async function POST(request: Request) {
       const results = await env.DB.batch([
         // Serialize corrections with permanent deletion before archiving history.
         env.DB.prepare("UPDATE qc_submissions SET id=id WHERE tenant_id=? AND id=?").bind(session.tenantId,redoSource.id),
-        env.DB.prepare("INSERT INTO qc_submission_attempts (tenant_id, root_submission_id, submission_id, attempt_number, tech_id, job_number, address, screenshot_id, photo_ids, status, submitted_at, reviewed_at, review_note, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id, location_status, location_latitude, location_longitude, location_accuracy, location_captured_at, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, rejection_upload_mode, feedback_acknowledged_at) SELECT tenant_id, COALESCE(root_submission_id, id), id, attempt_number, tech_id, job_number, address, screenshot_id, photo_ids, status, submitted_at, reviewed_at, review_note, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id, location_status, location_latitude, location_longitude, location_accuracy, location_captured_at, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, rejection_upload_mode, feedback_acknowledged_at FROM qc_submissions WHERE tenant_id = ? AND id = ? AND tech_id = ? AND status = 'rejected' AND correction_pending = 0 AND submitted_at >= ? AND submitted_at < ?")
+        env.DB.prepare("INSERT INTO qc_submission_attempts (tenant_id, root_submission_id, submission_id, attempt_number, tech_id, job_number, account_number, inspected_by, address, screenshot_id, photo_ids, status, submitted_at, reviewed_at, review_note, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id, location_status, location_latitude, location_longitude, location_accuracy, location_captured_at, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, rejection_upload_mode, feedback_acknowledged_at) SELECT tenant_id, COALESCE(root_submission_id, id), id, attempt_number, tech_id, job_number, account_number, inspected_by, address, screenshot_id, photo_ids, status, submitted_at, reviewed_at, review_note, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id, location_status, location_latitude, location_longitude, location_accuracy, location_captured_at, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, rejection_upload_mode, feedback_acknowledged_at FROM qc_submissions WHERE tenant_id = ? AND id = ? AND tech_id = ? AND status = 'rejected' AND correction_pending = 0 AND submitted_at >= ? AND submitted_at < ?")
           .bind(session.tenantId, redoSource.id, techId, currentMonth.start, currentMonth.end),
         env.DB.prepare("UPDATE qc_submissions SET id = ?, root_submission_id = ?, attempt_number = ?, correction_pending = 1, correction_deadline_at = NULL, job_number = ?, address = ?, screenshot_id = ?, photo_ids = ?, status = 'rejected', submitted_at = ?, reviewed_at = NULL, review_note = NULL, feedback_acknowledged_at = NULL, rejection_upload_mode = 'catalyst', catalyst_failures = NULL, catalyst_observation_type = NULL, trust_upload_kind = 'follow_up', trust_upload_status = 'ready', trust_uploaded_at = NULL, trust_external_reference = NULL, trust_upload_error = NULL, trust_upload_attempts = 0, trust_last_attempt_at = NULL, trust_uploaded_by_key_id = NULL, catalyst_observation_id = COALESCE(?, catalyst_observation_id), location_status = ?, location_latitude = ?, location_longitude = ?, location_accuracy = ?, location_captured_at = ? WHERE tenant_id = ? AND id = ? AND tech_id = ? AND status = 'rejected' AND correction_pending = 0 AND submitted_at >= ? AND submitted_at < ?")
-          .bind(submissionId, redoSource.rootSubmissionId, redoSource.attemptNumber + 1, jobNumber, address, ids[0], JSON.stringify(ids.slice(1)), now, redoSource.catalystObservationId, location.status, location.status === "verified" ? location.latitude : null, location.status === "verified" ? location.longitude : null, location.status === "verified" ? location.accuracy : null, location.capturedAt, session.tenantId, redoSource.id, techId, currentMonth.start, currentMonth.end),
+          .bind(submissionId, redoSource.rootSubmissionId, redoSource.attemptNumber + 1, jobNumber, address, inspectionRedo ? "" : ids[0], JSON.stringify(inspectionRedo ? ids : ids.slice(1)), now, redoSource.catalystObservationId, location.status, location.status === "verified" ? location.latitude : null, location.status === "verified" ? location.longitude : null, location.status === "verified" ? location.accuracy : null, location.capturedAt, session.tenantId, redoSource.id, techId, currentMonth.start, currentMonth.end),
       ]);
       if (!results[1].meta.changes || !results[2].meta.changes) throw new Error("redo-source-unavailable");
     } else {

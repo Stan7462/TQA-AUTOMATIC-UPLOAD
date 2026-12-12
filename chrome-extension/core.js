@@ -10,6 +10,16 @@ export function exactJobMatches(rows, jobNumber, techId) {
     && normalized(row.techId) === normalized(techId));
 }
 
+export function exactQcMatches(rows, qc) {
+  const account = value => String(value ?? '').replace(/[\s-]/g,'');
+  const tech = value => String(value ?? '').trim().toUpperCase();
+  if (!qc.accountNumber) return exactJobMatches(rows,qc.jobNumber,qc.techId);
+  return rows.filter(row => account(row.accountNumber) === account(qc.accountNumber)
+    && tech(row.techId) === tech(qc.techId)
+    && (!qc.jobNumber || String(row.jobNumber).trim() === String(qc.jobNumber).trim())
+    && /^\d{1,6}$/.test(String(row.jobNumber).trim()));
+}
+
 export function orderedPhotos(qc) {
   return [...qc.photos].sort((a, b) => a.order - b.order);
 }

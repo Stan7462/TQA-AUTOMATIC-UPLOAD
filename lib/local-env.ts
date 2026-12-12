@@ -50,6 +50,7 @@ if (sqlite) {
     "0028_team_watch_defaults.sql",
     "0029_qc_deletion.sql",
     "0030_qc_job_number_changes.sql",
+    "0031_supervisor_inspections.sql",
   ]) {
     if (sqlite.prepare("SELECT 1 FROM local_migrations WHERE name = ?").get(name)) continue;
     const sql = readFileSync(join(process.cwd(), "drizzle", name), "utf8").replaceAll("--> statement-breakpoint", "");

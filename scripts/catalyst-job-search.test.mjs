@@ -20,19 +20,19 @@ test('job search reads alternate Catalyst column identifiers',()=>{
   cell('887947',{'data-column':'workOrderNumber'}),
   cell('7247',{'col-id':'technicianNumber'}),
  ]),'887947','7247');
- assert.deepEqual({...parsed},{jobId:'166900001',jobNumber:'887947',techId:'7247'});
+ assert.deepEqual({...parsed},{jobId:'166900001',jobNumber:'887947',accountNumber:'',techId:'7247'});
 });
 
 test('job search recognizes the expected job and technician even when their columns move',()=>{
  const parsed=rowData(row([
   cell('166900002'),cell('7247'),cell('Some address'),cell('887947'),
  ]),'887947','7247');
- assert.deepEqual({...parsed},{jobId:'166900002',jobNumber:'887947',techId:'7247'});
+ assert.deepEqual({...parsed},{jobId:'166900002',jobNumber:'887947',accountNumber:'',techId:'7247'});
 });
 
 test('job search can recover the Catalyst Job ID from a row link',()=>{
  const parsed=rowData(row([cell('Select'),cell('887947'),cell('7247')],'https://catalystqms.comcast.net/TechOps/observation/?jobid=166900003'),'887947','7247');
- assert.deepEqual({...parsed},{jobId:'166900003',jobNumber:'887947',techId:'7247'});
+ assert.deepEqual({...parsed},{jobId:'166900003',jobNumber:'887947',accountNumber:'',techId:'7247'});
 });
 
 test('job search accepts an exact visible row when Catalyst omits its Rows counter',async()=>{
@@ -97,4 +97,15 @@ test('job search repeats Search internally when the first complete grid belongs 
 
 test('exact matching treats Catalyst technician ID casing as equivalent',()=>{
  assert.equal(exactJobMatches([{jobNumber:'910693',techId:'t0bd'}],'910693','T0BD').length,1);
+});
+
+test('account search reads only the account column and uses the same Account/Job input',async()=>{
+ const parsed=rowData(row([cell('166900009',{'col-id':'JobId'}),cell('887947',{'col-id':'JobNo'}),cell('001234567890',{'col-id':'AccountNo'}),cell('7247',{'col-id':'TechNo'})]),'','7247');
+ assert.equal(parsed.accountNumber,'001234567890');assert.equal(parsed.jobNumber,'887947');
+ const input={value:''},radios=[{}, {checked:true}, {}];
+ const findJob=runInNewContext(`${findSource};findJob`,{
+  location:{pathname:'/TechOps/jobs'},document:{body:{innerText:'Rows: 1 of 1'},querySelector:s=>s==='#job-no'?input:null,querySelectorAll:s=>s==="input[type='radio']"?radios:[]},
+  clean:v=>String(v??'').trim(),buttons:()=>[{textContent:'Search',click(){}}],visible:()=>true,pageLog(){},nativeValue:(field,value)=>{field.value=value;},gridRows:()=>[parsed],waitFor:async f=>f(),
+ });
+ const found=await findJob('','7247','001234567890');assert.equal(input.value,'001234567890');assert.equal(found.rows[0].jobId,'166900009');
 });

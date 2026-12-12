@@ -33,8 +33,11 @@ async function handler(file,name){
  }}]});
  return import(output);
 }
+const submitterFilters=await handler('lib/qc-identity.ts','submitter-filters');
 const observationTypes=await handler('lib/qc-observation-type.ts','observation-types');
 const routes={
+ inspections:await handler('app/api/supervisor-inspections/route.ts','inspections'),
+ lookup:await handler('app/api/integrations/trust/qcs/[id]/job-lookup/route.ts','lookup'),
  watches:await handler('app/api/notifications/watch/route.ts','watches'),
  dashboard:await handler('app/api/qc-submissions/route.ts','dashboard'),
  activity:await handler('app/api/catalyst-activity/route.ts','activity'),
@@ -72,6 +75,7 @@ function fixture(){
  db.exec("ALTER TABLE tenants ADD COLUMN monthly_qc_goal INTEGER DEFAULT 5; CREATE TABLE technicians(tenant_id TEXT,tech_id TEXT,active INTEGER,is_admin INTEGER,monthly_qc_goal INTEGER); INSERT INTO technicians VALUES('a','TECH',1,0,NULL);");
  db.exec(readFileSync(join(root,'drizzle/0029_qc_deletion.sql'),'utf8'));
  db.exec(readFileSync(join(root,'drizzle/0030_qc_job_number_changes.sql'),'utf8'));
+ db.exec(readFileSync(join(root,'drizzle/0031_supervisor_inspections.sql'),'utf8'));
  db.exec('CREATE TABLE push_outbox(id TEXT PRIMARY KEY,tenant_id TEXT,submission_id TEXT,message TEXT)');
  const database=createDatabase({url:null,sqlite:db});
  const bucket=new Map([[`captures/${picture}`,Buffer.from('original-photo')]]);
@@ -495,7 +499,7 @@ test('PostgreSQL migrations and monthly counters handle confirmed uploads withou
  const {postgresSql}=await import('../lib/database.mjs');
  const pg=new PGlite();
  try{
-  for(const name of ['0001_baseline','0002_notification_summaries','0003_single_push_phone','0004_qc_address','0005_catalyst_failure_workflow','0006_catalyst_observation_type','0007_super_admin','0008_catalyst_screenshot','0009_local_rejection','0010_feedback_acknowledgment','0011_team_watch_defaults','0012_qc_deletion','0013_qc_job_number_changes'])await pg.exec(readFileSync(join(root,`postgres/migrations/${name}.sql`),'utf8'));
+  for(const name of ['0001_baseline','0002_notification_summaries','0003_single_push_phone','0004_qc_address','0005_catalyst_failure_workflow','0006_catalyst_observation_type','0007_super_admin','0008_catalyst_screenshot','0009_local_rejection','0010_feedback_acknowledgment','0011_team_watch_defaults','0012_qc_deletion','0013_qc_job_number_changes','0014_supervisor_inspections'])await pg.exec(readFileSync(join(root,`postgres/migrations/${name}.sql`),'utf8'));
   const db={prepare(sql){return{bind(...values){return{first:async()=> (await pg.query(postgresSql(sql),values)).rows[0],all:async()=>({results:(await pg.query(postgresSql(sql),values)).rows}),run:async()=>({meta:{changes:(await pg.query(postgresSql(sql),values)).affectedRows}}),sql,values};}};},async batch(statements){await pg.exec('BEGIN');try{const r=[];for(const statement of statements)r.push(await statement.run());await pg.exec('COMMIT');return r;}catch(e){await pg.exec('ROLLBACK');throw e;}}};
   globalThis.workflowTest={tenant:'a',env:{DB:db}};
   await pg.query("INSERT INTO tenants(id,name,created_at) VALUES('a','Demo',1)");
@@ -721,4 +725,85 @@ test('team submission alert settings overwrite all supervisors, preserve the oth
  await ok(await team('fixed',false));prefs=await ok(await routes.watches.GET(request(null,'POST')));assert.ok(prefs.techIds.includes('NEWTECH'));assert.equal(prefs.fixedIds.length,0);
  globalThis.workflowTest.tenant='b';prefs=await ok(await routes.watches.GET(request(null,'POST')));assert.equal(prefs.team.uploadEnabled,false);assert.equal(prefs.team.fixedEnabled,false);
  db.close();
+});
+
+function inspectionRequest(id,values={}) {
+ const form=new FormData();const bytes=Buffer.alloc(500);bytes[0]=255;bytes[1]=216;bytes[498]=255;bytes[499]=217;
+ for(const [k,v] of Object.entries({submissionId:id,techId:'TECH',accountNumber:'123456789012',address:'',jobNumber:'',status:'approved',rejectionUploadMode:'catalyst',reviewNote:'Remember the enclosure photo',failureReasons:'[]',...values}))form.set(k,String(v));
+ form.append('photos',new Blob([bytes],{type:'image/jpeg'}),'photo.jpg');
+ return versionedRequest('http://localhost/api/supervisor-inspections',{method:'POST',body:form});
+}
+test('supervisor inspections approve immediately without screenshots and reach the assigned technician and confirmed totals',async()=>{
+ const db=fixture();try{
+  await ok(await routes.inspections.POST(inspectionRequest(second)));
+  const row=db.prepare('SELECT * FROM qc_submissions WHERE id=?').get(second);
+  assert.equal(row.status,'approved');assert.equal(row.screenshot_id,'');assert.equal(row.inspected_by,'supervisor:SUP');assert.equal(row.account_number,'123456789012');
+  const q=(await queue()).find(q=>q.id===second);assert.equal(q.photos.length,1);assert.equal(q.photos[0].kind,'live_photo');assert.equal(q.accountNumber,'123456789012');assert.equal(q.jobNumber,'');
+  const notes=await ok(await routes.profile.GET(versionedRequest('http://localhost/profile?view=notes')));assert.equal(notes.submissions[0].id,second);assert.equal(notes.submissions[0].inspectedBy,'supervisor:SUP');
+  await ok(await routes.inspections.POST(inspectionRequest(second)));assert.equal(db.prepare('SELECT COUNT(*) n FROM qc_submissions WHERE id=?').get(second).n,1);
+  await ok(await routes.lookup.POST(request({accountNumber:'123456789012',jobNumber:'123456'}),context(second)));
+  assert.equal(db.prepare('SELECT job_number FROM qc_submissions WHERE id=?').get(second).job_number,'123456');
+  await uploaded(second);const progress=await ok(await routes.stats.GET(versionedRequest(`http://localhost/stats?start=${Date.now()-86400000}&end=${Date.now()+86400000}`)));assert.equal(progress.technicians.find(t=>t.techId==='TECH').uploaded,1);
+ }finally{db.close();}
+});
+test('supervisor selection and creation reject foreign, disabled, admin technicians, foreign origins, and paused subscriptions',async()=>{
+ const db=fixture();try{
+  db.exec("INSERT INTO technicians VALUES('b','OTHER',1,0,NULL),('a','DISABLED',0,0,NULL),('a','SUPERVISOR',1,1,NULL)");
+  const options=await ok(await routes.inspections.GET());assert.deepEqual(options.technicians,[{techId:'TECH'}]);
+  for(const techId of ['OTHER','DISABLED','SUPERVISOR'])assert.equal((await routes.inspections.POST(inspectionRequest(second,{techId}))).status,404);
+  globalThis.workflowTest.viewer='technician';assert.equal((await routes.inspections.POST(inspectionRequest(second))).status,403);
+  globalThis.workflowTest.viewer='super_admin';globalThis.workflowTest.foreignOrigin=true;assert.equal((await routes.inspections.POST(inspectionRequest(second))).status,403);
+  globalThis.workflowTest.foreignOrigin=false;db.exec("UPDATE tenants SET subscription_status='suspended' WHERE id='a'");assert.equal((await routes.inspections.POST(inspectionRequest(second))).status,403);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM qc_submissions').get().n,1);
+ }finally{db.close();}
+});
+test('address-only inspections save normally but wait outside Catalyst queue; either account or address is required',async()=>{
+ const db=fixture();try{
+  assert.equal((await routes.inspections.POST(inspectionRequest(second,{accountNumber:'',address:'',jobNumber:'123456'}))).status,400);
+  assert.equal((await routes.inspections.POST(inspectionRequest(second,{accountNumber:'bad'}))).status,400);
+  await ok(await routes.inspections.POST(inspectionRequest(second,{accountNumber:'',address:'123 Oak St, Chicago IL'})));
+  assert.ok(!(await queue()).some(q=>q.id===second));
+  const rows=await ok(await routes.dashboard.GET(versionedRequest('http://localhost/qcs?status=all')));assert.equal(rows.submissions.find(q=>q.id===second).address,'123 Oak St, Chicago IL');
+  await ok(await routes.review.PATCH(request({jobNumber:'123456',expectedJobNumber:''},'PATCH'),context(second)));
+  assert.ok((await queue()).some(q=>q.id===second));
+ }finally{db.close();}
+});
+test('supervisor rejection without Catalyst upload supports a screenshot-free correction and uploads only the approved corrected attempt',async()=>{
+ const db=fixture();try{
+  await ok(await routes.inspections.POST(inspectionRequest(second,{status:'rejected',rejectionUploadMode:'local',reviewNote:''})));
+  assert.ok(!(await queue()).some(q=>q.id===second));assert.ok((await rejectedFolder()).some(q=>q.id===second));
+  const bytes=Buffer.alloc(500);bytes[0]=255;bytes[1]=216;bytes[498]=255;bytes[499]=217;
+  const details={techId:'TECH',jobNumber:'',submissionId:third,redoSourceId:second,redoChanged:true};
+  await ok(await routes.redo.POST(request({...details,action:'photo',slot:1,image:bytes.toString('base64')})));
+  await ok(await routes.redo.POST(request({...details,action:'finalize',photoCount:1})));
+  const corrected=db.prepare('SELECT * FROM qc_submissions WHERE id=?').get(third);assert.equal(corrected.account_number,'123456789012');assert.equal(corrected.inspected_by,'supervisor:SUP');assert.equal(corrected.correction_pending,1);assert.equal(corrected.screenshot_id,'');
+  const original=db.prepare('SELECT * FROM qc_submission_attempts WHERE submission_id=?').get(second);assert.equal(original.inspected_by,'supervisor:SUP');assert.equal(original.account_number,'123456789012');
+  assert.equal(submitterFilters.matchesQcSubmittedBy({inspectedBy:corrected.inspected_by},'supervisor'),true);
+  assert.equal(submitterFilters.matchesQcSubmittedBy({inspectedBy:corrected.inspected_by},'technician'),false);
+  await approve(third);const queued=await queue();assert.ok(!queued.some(q=>q.id===second));assert.equal(queued.find(q=>q.id===third).workflow,'observation');assert.equal(queued.find(q=>q.id===third).photos.length,1);
+ }finally{db.close();}
+});
+test('regular supervisor rejection requires feedback and exact reasons and stays a failed observation',async()=>{
+ const db=fixture();try{
+  assert.equal((await routes.inspections.POST(inspectionRequest(second,{status:'rejected'}))).status,400);
+  await ok(await routes.inspections.POST(inspectionRequest(second,{status:'rejected',reviewNote:'Missing terminators',failureReasons:JSON.stringify([failure])})));
+  const q=(await queue()).find(q=>q.id===second);assert.equal(q.outcome,'fail');assert.deepEqual(q.failureReasons,[failure]);
+  assert.equal((await routes.lookup.POST(request({accountNumber:'999999999999',jobNumber:'123456'}),context(second))).status,409);
+  globalThis.workflowTest.tenant='b';assert.equal((await routes.lookup.POST(request({accountNumber:'123456789012',jobNumber:'123456'}),context(second))).status,404);
+ }finally{db.close();}
+});
+
+
+test('Submitted by distinguishes original supervisor inspections from technician QCs, independently of review status',async()=>{
+ const db=fixture();try{
+  await approve(first);
+  await ok(await routes.inspections.POST(inspectionRequest(second,{status:'rejected',rejectionUploadMode:'local'})));
+  const rows=(await ok(await routes.dashboard.GET(versionedRequest('http://localhost/qcs?status=all')))).submissions;
+  const {matchesQcSubmittedBy,normalizeSubmittedBy}=submitterFilters;
+  assert.deepEqual(rows.filter(q=>matchesQcSubmittedBy(q,'supervisor')).map(q=>q.id),[second]);
+  assert.deepEqual(rows.filter(q=>matchesQcSubmittedBy(q,'technician')).map(q=>q.id),[first]);
+  assert.equal(rows.filter(q=>matchesQcSubmittedBy(q,'all')).length,2);
+  assert.equal(rows.filter(q=>matchesQcSubmittedBy(q,'supervisor')&&q.status==='rejected').length,1);
+  assert.equal(normalizeSubmittedBy('invalid'),'all');
+ }finally{db.close();}
 });

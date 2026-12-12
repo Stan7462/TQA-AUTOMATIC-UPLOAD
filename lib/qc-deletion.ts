@@ -28,7 +28,7 @@ export async function permanentlyDeleteQc(request: Request, id: string, actor: D
   const photos = [...new Set([current,...attempts.results].flatMap(qc=>{
     const live: unknown = JSON.parse(qc.photoIds);
     if (!Array.isArray(live)) throw new Error("Invalid QC picture list");
-    const values = [qc.screenshotId,...live];
+    const values = [...(qc.screenshotId?[qc.screenshotId]:[]),...live];
     if (!values.every((photo): photo is string=>typeof photo==='string'&&/^\d{13}-[a-f0-9-]{36}\.jpg$/.test(photo))) throw new Error("Invalid QC picture reference");
     return values;
   }))];

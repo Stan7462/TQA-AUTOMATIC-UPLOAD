@@ -920,6 +920,48 @@ body:has(.admin-dark),body:has(.login-dark),body:has(.qc-reference){background:#
 .admin-dark .topbar{flex-direction:row;align-items:center;flex-wrap:nowrap}
 .admin-dark .top-title{min-width:0}
 .admin-dark .admin-nav a:last-child{margin-left:0}
+.admin-dark .admin-nav .admin-inspect-link{background:#24483f;border-color:#78bfa9;color:#b5ebd7;margin-left:auto}
+.admin-dark .admin-nav .admin-inspect-link:hover,.admin-dark .admin-nav .admin-inspect-link.active{background:#315e51;color:#d2faeb}
+.inspection-wizard{width:100%;max-width:640px;margin:32px auto 60px;padding:0 24px;color:#e8f0f6}
+.inspection-wizard h1{font-size:clamp(25px,3vw,34px);line-height:1.2;margin:0 0 10px;font-weight:650}
+.inspection-wizard .back-link{margin-bottom:25px}
+.inspection-step-heading{display:flex;justify-content:space-between;gap:12px;color:#adbfcd;font-size:13px}
+.inspection-step-track{display:flex;gap:8px;margin:12px 0 30px}
+.inspection-step-track span{height:5px;flex:1;background:#2c414e;border-radius:4px}
+.inspection-step-track .complete{background:#92d6bf}
+.inspection-hint{font-size:14px;line-height:1.5;color:#adbfcd}
+.inspection-field{display:grid;gap:8px;margin:24px 0;font-size:15px;font-weight:650}
+.inspection-field small{font-size:12px;font-weight:400;color:#adbfcd}
+.inspection-field input,.inspection-field textarea{width:100%;min-width:0;padding:14px;border:1px solid #435c6b;border-radius:12px;font:inherit;font-size:16px;background:#203340;color:#e9f2f8}
+.inspection-field textarea{min-height:110px;resize:vertical}
+.inspection-tech-list{display:grid;gap:9px;margin:20px 0}
+.inspection-tech-list button{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;min-height:55px;background:#1c2d38;color:#e9f2f8;border:1px solid #435c6b;border-radius:12px;cursor:pointer;text-align:left}
+.inspection-tech-list button[aria-pressed=true]{background:#c5def3;color:#193343;border-color:#d9edfc}
+.inspection-tech-list button[aria-pressed=true] .inspection-hint{color:#193343}
+.inspection-actions{display:flex;justify-content:space-between;gap:12px;margin-top:30px;flex-wrap:wrap}
+.inspection-actions .button{display:inline-flex;align-items:center;gap:8px;justify-content:center;min-height:48px}
+.inspection-camera{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:100%;min-height:160px;border:1px solid #4e6d80;border-radius:16px;background:#1e313d;color:#d5e7f5;font:inherit;cursor:pointer;margin-top:28px}
+.inspection-photo-actions{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin:14px 0}
+.inspection-photo-actions .button{display:flex;align-items:center;gap:9px}
+.inspection-photo-actions small{color:#adbfcd}
+.inspection-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:12px;margin-top:24px}
+.inspection-photos>div{display:grid;gap:6px}
+.inspection-photos img{width:100%;height:110px;object-fit:cover;border-radius:10px}
+.inspection-photos button{display:flex;justify-content:center;align-items:center;gap:6px;background:#233b4a;color:#d9e6ed;border:1px solid #40596a;border-radius:8px;padding:7px;cursor:pointer}
+.inspection-photos .image-preview-trigger{padding:0;border:0;background:transparent}
+.inspection-summary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;color:#b5c8d5;margin:22px 0;padding:18px 0;border-bottom:1px solid #3d5666}
+.inspection-summary p{flex-basis:100%;margin:0;font-size:14px;overflow-wrap:anywhere}
+.inspection-outcomes{display:grid;gap:12px}
+.inspection-outcomes button{display:flex;gap:14px;align-items:center;padding:18px;text-align:left;border:1px solid #435c6b;border-radius:13px;background:#1c2e3b;color:#e8f2f8;cursor:pointer}
+.inspection-outcomes button span{display:grid;gap:6px;font-size:16px;font-weight:650}
+.inspection-outcomes button small{font-size:12px;font-weight:400;color:#b3c7d5}
+.inspection-outcomes button.approved{background:#23473c;color:#b3e5d1}
+.inspection-outcomes button.rejected{background:#482b34;color:#ffb5c1}
+.inspection-outcomes button[aria-pressed=true]{outline:2px solid #c6e5f7;outline-offset:2px}
+.inspection-success{display:grid;gap:20px;justify-items:start}
+.inspection-success>svg{color:#9dddc4}
+.qc-inspection-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;background:#26483f;color:#ade0cd;font-size:12px;font-weight:650;line-height:1.4}
+@media(max-width:700px){.inspection-wizard{padding:0 20px;margin-top:25px}.admin-dark .admin-nav .admin-inspect-link{flex-basis:100%;margin-left:0}.inspection-outcomes button{padding:15px}.inspection-actions .button{padding:12px 15px}}
 .admin-dark .admin-sign-out{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;padding:0;border:1px solid #435766;border-radius:12px;background:linear-gradient(145deg,#243442,#1b2934);color:#d6e2ed;box-shadow:inset 0 1px #ffffff13;cursor:pointer}
 .admin-dark .admin-sign-out:hover{background:#2b4050;color:#edf4fb}
 
@@ -978,3 +1020,30 @@ body:has(.admin-dark),body:has(.login-dark),body:has(.qc-reference){background:#
  .qc-snapshot-goal-caption{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#b7c7d3;font-size:12px;margin-top:9px}
 .qc-snapshot-goal-track{margin-top:11px}
 @media(max-width:600px){.qc-snapshot-goal{margin-bottom:15px}.qc-snapshot-goal-heading{font-size:13px}.qc-snapshot-goal-heading strong{flex:1;min-width:0}.qc-snapshot-goal-heading span{flex-shrink:0}}
+
+/* Compact, expandable filters shared by supervisor QC lists and history. */
+.qc-compact-filters{margin:0 0 20px}
+.qc-filters-toolbar{display:flex;align-items:center;gap:10px}
+.qc-filters-search{position:relative;display:block;flex:1;min-width:0}
+.qc-filters-search>svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:#adbfcc;pointer-events:none}
+.qc-filters-search input{width:100%;min-width:0;min-height:44px;padding:11px 13px 11px 40px;border:1px solid #405362;border-radius:11px;background:#25343f;color:#f2f6fb;font:inherit;font-size:14px;color-scheme:dark}
+.qc-filters-search input::placeholder{color:#9aafbe}
+.qc-filters-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex-shrink:0;min-height:44px;padding:10px 14px;border:1px solid #435a6a;border-radius:11px;background:#22343f;color:#dae9f4;font:inherit;font-size:14px;font-weight:650;cursor:pointer}
+.qc-filters-toggle:hover{background:#2c4454}
+.qc-filters-count{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 5px;border-radius:6px;background:#c2dff3;color:#193548;font-size:12px}
+.qc-filter-chips{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:11px}
+.qc-filter-chips button,.qc-filter-period{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:7px 10px;background:#2a4152;color:#dbeaf4;border:0;border-radius:7px;font:inherit;font-size:12px;line-height:1.4}
+.qc-filter-chips button{cursor:pointer}
+.qc-filter-chips button:hover{background:#355367}
+.qc-filter-chips .qc-filters-clear{background:transparent;color:#aebfcb;text-decoration:underline}
+.qc-filters-expanded{padding:18px 20px;margin-top:14px;border:1px solid #405869;border-radius:13px;background:#1c2d38}
+.qc-filters-expanded[hidden]{display:none}
+.qc-filters-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;color:#dae8f2}
+.qc-filters-panel-heading button{display:grid;place-items:center;width:36px;height:36px;padding:6px;border:0;border-radius:8px;background:transparent;color:#bdceda;cursor:pointer}
+.qc-filters-panel-heading button:hover{background:#2c4353}
+.qc-filter-fields{margin-bottom:0}
+.qc-filters-panel-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px}
+.qc-filters-panel-footer small{color:#aebfcb;font-size:12px}
+.qc-filters-panel-footer .button{min-height:44px;padding:10px 16px}
+@media(max-width:600px){.qc-filters-toolbar{gap:8px}.qc-filters-search input{font-size:16px}.qc-filters-toggle{padding:10px;gap:6px}.qc-filters-toggle>svg:last-child{display:none}.qc-filters-expanded{padding:15px}.qc-filter-fields label{flex:1 1 calc(50% - 10px)}}
+@media(pointer:coarse){.qc-filter-chips button,.qc-filters-panel-heading button{min-height:44px}.qc-filters-panel-heading button{min-width:44px}}

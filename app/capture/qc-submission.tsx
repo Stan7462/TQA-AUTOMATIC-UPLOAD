@@ -1,5 +1,6 @@
 "use client";
 
+import {compactJpeg, savedImageAsJpeg} from "@/lib/qc-image";
 import CompanyAccessBanner from "@/app/company-access-banner";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, ChevronRight, FileText, Flashlight, FlashlightOff, ImagePlus, LogOut, MapPin, RotateCcw, Send, Trash2, X } from "lucide-react";
@@ -40,54 +41,6 @@ function drawCaptureTimestamp(context: CanvasRenderingContext2D, width: number, 
   context.fillStyle = "#fff";
   context.textBaseline = "middle";
   context.fillText(stamp, margin + paddingX, top + boxHeight / 2, boxWidth - paddingX * 2);
-}
-
-async function compactJpeg(source: HTMLCanvasElement, maxBytes: number, maxDimension = 1600): Promise<Blob> {
-  const longest = Math.max(source.width, source.height);
-  let dimension = Math.min(longest, maxDimension);
-  while (dimension >= 240 || dimension === longest) {
-    const scale = Math.min(1, dimension / longest);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(source.width * scale));
-    canvas.height = Math.max(1, Math.round(source.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("This browser could not prepare the image.");
-    context.drawImage(source, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.88, 0.82, 0.75, 0.68, 0.6]) {
-      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-      if (jpeg && jpeg.size >= 500 && jpeg.size <= maxBytes) return jpeg;
-    }
-    dimension = Math.floor(dimension * 0.78);
-  }
-  throw new Error("This image could not be prepared for upload. Try another image.");
-}
-
-async function savedImageAsJpeg(blob: Blob, maxBytes: number): Promise<Blob> {
-  let source: ImageBitmap | HTMLImageElement;
-  let temporaryUrl: string | null = null;
-  try { source = await createImageBitmap(blob); }
-  catch {
-    temporaryUrl = URL.createObjectURL(blob);
-    const image = new Image();
-    image.src = temporaryUrl;
-    try { await image.decode(); }
-    catch { URL.revokeObjectURL(temporaryUrl); throw new Error("A saved picture could not be opened. Retake it and try again."); }
-    source = image;
-  }
-  const bitmap = typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap;
-  try {
-    const width = bitmap ? (source as ImageBitmap).width : (source as HTMLImageElement).naturalWidth;
-    const height = bitmap ? (source as ImageBitmap).height : (source as HTMLImageElement).naturalHeight;
-    const scale = Math.min(1, 1600 / Math.max(width, height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    canvas.getContext("2d")?.drawImage(source, 0, 0, canvas.width, canvas.height);
-    return await compactJpeg(canvas, maxBytes);
-  } finally {
-    if (bitmap) (source as ImageBitmap).close();
-    if (temporaryUrl) URL.revokeObjectURL(temporaryUrl);
-  }
 }
 
 function ImagePreview({ blob, alt, interactive = true }: { blob: Blob; alt: string; interactive?: boolean }) {
@@ -473,10 +426,12 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
   const validJobNumber = /^\d{1,6}$/.test(jobNumber);
   const redoNeedsChange = !!draftRef.current?.redoSourceId && !draftRef.current.redoChanged;
   const correctionMode = Boolean(draftRef.current?.redoSourceId);
+  const inspectionCorrection = correctionMode && Boolean(draftRef.current?.inspectedBy);
+  const hasRequiredIdentity = validJobNumber || inspectionCorrection && Boolean(draftRef.current?.accountNumber || draftRef.current?.address);
   const minPhotos = correctionMode ? 1 : 2;
   const maxPhotos = correctionMode ? MAX_CORRECTION_PHOTOS : MAX_INITIAL_PHOTOS;
-  const submitHint = processingScreenshot ? "Reading your screenshot…" : !screenshot ? "Add your account screenshot." : !validJobNumber ? "Check or enter the job number." : taking ? "Finishing your photo…" : cameraOn ? "Close the camera to submit." : redoNeedsChange ? "Change the job number or at least one picture before resubmitting." : "";
-  const ready = validTechId && validJobNumber && !!screenshot && photos.length >= minPhotos && photos.length <= maxPhotos && !redoNeedsChange;
+  const submitHint = processingScreenshot ? "Reading your screenshot…" : !screenshot && !inspectionCorrection ? "Add your account screenshot." : !hasRequiredIdentity ? "Check or enter the job number." : taking ? "Finishing your photo…" : cameraOn ? "Close the camera to submit." : redoNeedsChange ? "Change the job number or at least one picture before resubmitting." : "";
+  const ready = validTechId && hasRequiredIdentity && (!!screenshot || inspectionCorrection) && photos.length >= minPhotos && photos.length <= maxPhotos && !redoNeedsChange;
 
   useEffect(() => {
     if (!draftReady || !month || draftRef.current?.fiscalMonth === month) return;
@@ -755,11 +710,11 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
   }
 
   async function submit() {
-    if (!ready || !screenshot || busy || taking || screenshotProcessing.current) return;
+    if (!ready || (!screenshot && !inspectionCorrection) || busy || taking || screenshotProcessing.current) return;
     stopCamera(); setBusy(true); setError(""); setUploadProgress(0); setUploadLabel("Preparing pictures…");
     try {
       if (draftTimer.current !== null) { window.clearTimeout(draftTimer.current); draftTimer.current = null; }
-      const images = [screenshot, ...photos];
+      const images = [...(!inspectionCorrection && screenshot ? [screenshot] : []), ...photos];
       const prepared: Blob[] = [];
       for (let index = 0; index < images.length; index++) {
         let stableImage: Blob;
@@ -770,14 +725,14 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
             ? "Your saved account screenshot is no longer readable. Replace it and submit again."
             : `Live photo ${index} is no longer readable. Delete it, retake it, and submit again.`);
         }
-        const maxBytes = index === 0 ? MAX_SCREENSHOT_OUTPUT_BYTES : MAX_LIVE_PHOTO_BYTES;
+        const maxBytes = index === 0 && !inspectionCorrection ? MAX_SCREENSHOT_OUTPUT_BYTES : MAX_LIVE_PHOTO_BYTES;
         const image = stableImage.size <= maxBytes && stableImage.type === "image/jpeg" ? stableImage : await savedImageAsJpeg(stableImage, maxBytes);
         if (image.size > maxBytes) throw new Error("One of the pictures is still too large. Retake it and try again.");
         prepared.push(image);
         setUploadProgress(Math.round(10 * (index + 1) / images.length));
       }
-      const preparedScreenshot = prepared[0];
-      const preparedPhotos = prepared.slice(1);
+      const preparedScreenshot = inspectionCorrection ? null : prepared[0];
+      const preparedPhotos = inspectionCorrection ? prepared : prepared.slice(1);
       setScreenshot(preparedScreenshot); setPhotos(preparedPhotos);
       // A local backup is useful, but an iPhone storage failure must not block a
       // valid QC that is already in memory from reaching the server.
@@ -787,7 +742,7 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
       const submissionLocation = draftRef.current!.location ?? await captureQcLocation();
       for (let index = 0; index < prepared.length; index++) {
         setUploadLabel(`Uploading picture ${index + 1} of ${prepared.length}…`);
-        await sendQcStep({ ...details, action: "photo", slot: index, image: await imageBase64(prepared[index]) });
+        await sendQcStep({ ...details, action: "photo", slot: index + (inspectionCorrection ? 1 : 0), image: await imageBase64(prepared[index]) });
         setUploadProgress(10 + Math.round(80 * (index + 1) / prepared.length));
       }
       setUploadLabel("Saving QC for review…");
@@ -854,8 +809,8 @@ export default function QcSubmission({ signedInTechId }: { signedInTechId: strin
           {(screenshot || photos.length > 0) && <div className="qc-photo-grid qc-photo-gallery" data-photo-gallery>{screenshot && <div className="qc-photo qc-screenshot-photo"><ImagePreview blob={screenshot} alt="Account screenshot"/><span>Account</span></div>}{photos.map((photo, index) => <div className="qc-photo" key={index}><ImagePreview blob={photo} alt={`Live QC photo ${index + 1}`}/><button type="button" className="qc-remove-photo" aria-label={`Remove photo ${index + 1}`} disabled={busy || taking || processingScreenshot} onClick={() => removePhoto(index)}><Trash2 size={16}/></button><span>{index + 1}</span></div>)}</div>}
           {(photos.length > 0 || locationChecking) && <div className={`qc-location-capture ${location?.status ?? "checking"}`} role="status"><MapPin size={15}/><span>{locationChecking ? "Checking location…" : location?.status === "verified" ? `Location captured · ±${Math.round(location.accuracy)} m` : "Location unavailable"}</span>{location?.status === "unavailable" && !locationChecking && <button type="button" disabled={busy || taking} onClick={() => void captureQcLocation(true)}>Retry</button>}</div>}
           </div></section>
-        <section className="qc-step qc-setup-step qc-screenshot-step"><div className="qc-step-marker"><span>2</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">2</span>Account screenshot</h2><p>The job number will be read automatically.</p></div><label className="qc-file-picker qc-screenshot-button"><ImagePlus size={25}/><span>{processingScreenshot ? screenshotReading > 0 ? `Reading job number ${screenshotReading}%` : "Starting job-number scan…" : screenshot ? "Replace screenshot" : "Upload screenshot"}</span><input type="file" accept="image/*" aria-label="Account screenshot from phone" disabled={busy || taking || processingScreenshot} onChange={(event) => { void chooseScreenshot(event.target.files?.[0]); event.target.value = ""; }} /></label>{screenshotReadingMessage && <p className={`qc-ocr-status${processingScreenshot ? " is-reading" : ""}`} role="status">{screenshotReadingMessage}</p>}</div></section>
-        <section className="qc-step qc-setup-step"><div className="qc-step-marker"><span>3</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">3</span>Job number</h2><p>Check the scanned number or enter up to 6 digits.</p></div><div className="qc-job-field"><span aria-hidden="true">#</span><input className="qc-tech-id" aria-label="Job number" placeholder="Enter job number" autoComplete="off" inputMode="numeric" pattern="[0-9]*" value={jobNumber} maxLength={6} disabled={busy || taking || processingScreenshot} onChange={(event) => changeJobNumber(event.target.value)} onBlur={saveJobNumberNow} /></div></div></section>
+        {!inspectionCorrection && <section className="qc-step qc-setup-step qc-screenshot-step"><div className="qc-step-marker"><span>2</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">2</span>Account screenshot</h2><p>The job number will be read automatically.</p></div><label className="qc-file-picker qc-screenshot-button"><ImagePlus size={25}/><span>{processingScreenshot ? screenshotReading > 0 ? `Reading job number ${screenshotReading}%` : "Starting job-number scan…" : screenshot ? "Replace screenshot" : "Upload screenshot"}</span><input type="file" accept="image/*" aria-label="Account screenshot from phone" disabled={busy || taking || processingScreenshot} onChange={(event) => { void chooseScreenshot(event.target.files?.[0]); event.target.value = ""; }} /></label>{screenshotReadingMessage && <p className={`qc-ocr-status${processingScreenshot ? " is-reading" : ""}`} role="status">{screenshotReadingMessage}</p>}</div></section>}
+        <section className="qc-step qc-setup-step"><div className="qc-step-marker"><span>3</span></div><div className="qc-step-card"><div className="qc-step-heading"><h2><span className="qc-compact-step-number">3</span>Job number</h2><p>{inspectionCorrection ? `Supervisor inspection · ${draftRef.current?.accountNumber ? "Account " + draftRef.current.accountNumber : draftRef.current?.address}. Job number is optional.` : "Check the scanned number or enter up to 6 digits."}</p></div><div className="qc-job-field"><span aria-hidden="true">#</span><input className="qc-tech-id" aria-label="Job number" placeholder="Enter job number" autoComplete="off" inputMode="numeric" pattern="[0-9]*" value={jobNumber} maxLength={6} disabled={busy || taking || processingScreenshot} onChange={(event) => changeJobNumber(event.target.value)} onBlur={saveJobNumberNow} /></div></div></section>
         </div>
         <div className={`qc-fullscreen-camera${cameraOn ? " active" : ""}`} role={cameraOn ? "dialog" : undefined} aria-modal={cameraOn ? "true" : undefined} aria-label="Live QC camera" aria-hidden={!cameraOn} onTouchStart={(event) => beginPinch(event.touches)} onTouchMove={(event) => movePinch(event.touches)} onTouchEnd={(event) => { if (pinch.current) pinchCooldownUntil.current = Date.now() + 350; if (event.touches.length < 2) pinch.current = null; }} onTouchCancel={() => { pinch.current = null; }}>
           <video ref={video} autoPlay muted playsInline className="qc-fullscreen-video" aria-label="Live camera preview" onLoadedMetadata={() => setCameraReady(true)} onPlaying={() => setCameraReady(true)} style={{ transform: `scale(${cameraZoom})` }} />

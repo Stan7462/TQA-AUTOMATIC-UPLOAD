@@ -1,4 +1,4 @@
-import { JOBS_URL, OBSERVATIONS_URL, TQA_APP_ORIGIN, completedObservationUrl, exactJobMatches, observationTypeAssignments, observationUrl, orderedPhotos, recoveryPhotoIndex, safeError } from "./core.js";
+import { JOBS_URL, OBSERVATIONS_URL, TQA_APP_ORIGIN, completedObservationUrl, exactJobMatches, exactQcMatches, observationTypeAssignments, observationUrl, orderedPhotos, recoveryPhotoIndex, safeError } from "./core.js";
 
 let activeRun = null;
 let stopRequested = false;
@@ -367,14 +367,20 @@ async function processOne(qcSummary, tabId, index, total, attempt, observationTy
     let jobId = checkpoint?.jobId;
     const locateJob = async () => {
       await navigate(tabId, JOBS_URL);
-      const search = await pageCommand(tabId, "FIND_JOB", { jobNumber: qc.jobNumber, techId: qc.techId }, 45000);
-      const matches = exactJobMatches(search.rows, qc.jobNumber, qc.techId);
+      const search = await pageCommand(tabId, "FIND_JOB", { jobNumber: qc.jobNumber, accountNumber: qc.accountNumber, techId: qc.techId }, 45000);
+      const matches = exactQcMatches(search.rows, qc);
       if (matches.length !== 1) {
         const candidates = search.rows.map((row) => `${row.jobNumber || "?"}/${row.techId || "?"}`).join(", ") || "none";
         const reason = matches.length === 0
-          ? `No exact job number and Tech ID match in Catalyst. Expected ${qc.jobNumber}/${qc.techId}; found ${candidates}.`
+          ? `No exact ${qc.accountNumber ? "account number" : "job number"} and Tech ID match in Catalyst. Expected ${qc.accountNumber || qc.jobNumber}/${qc.techId}; found ${candidates}.`
           : `Multiple exact job number and Tech ID matches in Catalyst for ${qc.jobNumber}/${qc.techId}.`;
         throw new Error(reason);
+      }
+      if (!qc.jobNumber && qc.accountNumber) {
+        const resolved = String(matches[0].jobNumber).trim();
+        await api(`/api/integrations/trust/qcs/${qc.id}/job-lookup`, {method:"POST",body:JSON.stringify({accountNumber:qc.accountNumber,jobNumber:resolved})});
+        qc.jobNumber = resolved;
+        await setRun({jobNumber:resolved,message:`Account matched job ${resolved} and Tech ID ${qc.techId}`});
       }
       jobId = matches[0].jobId;
       checkpoint = await recovery(qc.id, {jobId, jobNumber:qc.jobNumber, techId:qc.techId, observationType, photoIds:[], photoKeys:[], completionStarted:false});

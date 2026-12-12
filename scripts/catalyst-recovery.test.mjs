@@ -18,7 +18,7 @@ test('clean observation can start with no uploaded photos',()=>assert.equal(reco
 
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {orderedPhotos,exactJobMatches,observationTypeAssignments} from '../chrome-extension/core.js';
+import {orderedPhotos,exactJobMatches,exactQcMatches,observationTypeAssignments} from '../chrome-extension/core.js';
 const background=readFileSync(new URL('../chrome-extension/background.js',import.meta.url),'utf8');
 const processSource=background.slice(background.indexOf('async function processOne('),background.indexOf('async function runQueue('));
 test('interrupted failed QC reopens saved job and skips all previously confirmed photos',async()=>{
@@ -30,7 +30,7 @@ test('interrupted failed QC reopens saved job and skips all previously confirmed
   MAX_QC_ATTEMPTS:3,stopRequested:false,detail:async()=>qc,
   setRun:async patch=>{run={...run,...patch};},stored:async()=>({run}),
   recovery:async(_id,patch)=>{if(patch===null)checkpoint=undefined;else if(patch)checkpoint={...checkpoint,...patch};return checkpoint;},
-  orderedPhotos,exactJobMatches,recoveryPhotoIndex,safeError:e=>e.message,
+  orderedPhotos,exactJobMatches,exactQcMatches,recoveryPhotoIndex,safeError:e=>e.message,
   logEvent:async()=>{},
   navigate:async(_tab,url)=>{paths.push(url);},JOBS_URL:'jobs',OBSERVATIONS_URL:'observations',observationUrl:id=>`job/${id}`,
   photoBase64:async()=>'',waitForSuccess:async()=> 'Observation Saved',
@@ -60,7 +60,7 @@ test('unused mismatched saved Job ID is cleared and searched again inside the sa
  const process=runInNewContext(`${processSource};processOne`,{
   MAX_QC_ATTEMPTS:3,stopRequested:false,detail:async()=>qc,setRun:async patch=>{run={...run,...patch};},stored:async()=>({run}),
   recovery:async(_id,patch)=>{if(patch===null)checkpoint=undefined;else if(patch)checkpoint={...checkpoint,...patch};return checkpoint;},
-  orderedPhotos,exactJobMatches,recoveryPhotoIndex,safeError:e=>e.message,logEvent:async()=>{},
+  orderedPhotos,exactJobMatches,exactQcMatches,recoveryPhotoIndex,safeError:e=>e.message,logEvent:async()=>{},
   navigate:async(_tab,url)=>paths.push(url),JOBS_URL:'jobs',observationUrl:id=>`job/${id}`,waitForSuccess:async()=> 'Observation Saved',
   report:async()=>({uploadStatus:'uploaded'}),
   pageCommand:async(_tab,command)=>{
@@ -110,7 +110,7 @@ test('Catalyst save followed by reporting failure resumes without completing or 
  const process=runInNewContext(`${processSource};processOne`,{
  MAX_QC_ATTEMPTS:3,stopRequested:false,detail:async()=>qc,setRun:async patch=>{run={...run,...patch};},stored:async()=>({run}),
  recovery:async(_id,patch)=>{if(patch===null)checkpoint=undefined;else if(patch)checkpoint={...checkpoint,...patch};return checkpoint;},
- orderedPhotos,exactJobMatches,recoveryPhotoIndex,safeError:e=>e.message,navigate:async()=>{},JOBS_URL:'jobs',OBSERVATIONS_URL:'observations',observationUrl:id=>`job/${id}`,photoBase64:async()=>'',waitForSuccess:async()=> 'Observation Saved',
+ orderedPhotos,exactJobMatches,exactQcMatches,recoveryPhotoIndex,safeError:e=>e.message,navigate:async()=>{},JOBS_URL:'jobs',OBSERVATIONS_URL:'observations',observationUrl:id=>`job/${id}`,photoBase64:async()=>'',waitForSuccess:async()=> 'Observation Saved',
  logEvent:async()=>{},
  report:async(_id,status,reference)=>{assert.equal(status,'uploaded');assert.equal(reference,'8432353');if(reports++===0)throw new Error('TQA temporarily unavailable');return {uploadStatus:'uploaded'};},
  pageCommand:async(_tab,command)=>{
@@ -135,7 +135,7 @@ test('Observation Saved reports a failed QC and continues when observation ID lo
  const process=runInNewContext(`${processSource};processOne`,{
   MAX_QC_ATTEMPTS:3,stopRequested:false,detail:async()=>qc,setRun:async patch=>{run={...run,...patch};},stored:async()=>({run}),
   recovery:async(_id,patch)=>{if(patch===null)checkpoint=undefined;else if(patch)checkpoint={...checkpoint,...patch};return checkpoint;},
-  orderedPhotos,exactJobMatches,recoveryPhotoIndex,safeError:e=>e.message,JOBS_URL:'jobs',OBSERVATIONS_URL:'observations',observationUrl:id=>`job/${id}`,
+  orderedPhotos,exactJobMatches,exactQcMatches,recoveryPhotoIndex,safeError:e=>e.message,JOBS_URL:'jobs',OBSERVATIONS_URL:'observations',observationUrl:id=>`job/${id}`,
   navigate:async()=>{},photoBase64:async()=>'',waitForSuccess:async()=> 'Observation Saved',logEvent:async(...args)=>events.push(args),
   report:async(_id,status,reference,observationType)=>{reported=true;reportedReference=reference;assert.equal(status,'uploaded');assert.equal(observationType,'After the Fact');return {uploadStatus:'uploaded'};},
   pageCommand:async(_tab,command)=>{
@@ -209,7 +209,7 @@ test('corrected job numbers clear unused checkpoints, but retain partial uploads
   const process=runInNewContext(`${processSource};processOne`,{
    MAX_QC_ATTEMPTS:3,stopRequested:false,detail:async()=>qc,setRun:async patch=>{run={...run,...patch};},stored:async()=>({run}),
    recovery:async(_id,patch)=>{if(patch===null)checkpoint=undefined;else if(patch)checkpoint={...checkpoint,...patch};return checkpoint;},
-   orderedPhotos,exactJobMatches,recoveryPhotoIndex,safeError:e=>e.message,logEvent:async()=>{},monthlyObservationType:async()=> 'Ride Along',
+   orderedPhotos,exactJobMatches,exactQcMatches,recoveryPhotoIndex,safeError:e=>e.message,logEvent:async()=>{},monthlyObservationType:async()=> 'Ride Along',
    navigate:async(_tab,url)=>paths.push(url),JOBS_URL:'jobs',observationUrl:id=>`job/${id}`,waitForSuccess:async()=> 'Observation Saved',report:async()=>({uploadStatus:'uploaded'}),
    pageCommand:async(_tab,command,payload)=>{
     if(command==='FIND_JOB'){searches++;assert.equal(payload.jobNumber,'222222');return {rows:[{jobId:'correct',jobNumber:'222222',techId:'TECH'}]};}
@@ -221,4 +221,13 @@ test('corrected job numbers clear unused checkpoints, but retain partial uploads
   if(partial){await assert.rejects(process(qc,1,0,1,1,'Ride Along'),/Job number changed/);assert.equal(searches,0);assert.equal(checkpoint.jobId,'old');assert.equal(run.status,'needs_review');}
   else{assert.equal((await process(qc,1,0,1,1,'Ride Along')).status,'uploaded');assert.equal(searches,1);assert.deepEqual(paths,['jobs','job/correct']);assert.equal(checkpoint,undefined);}
  }
+});
+
+test('account lookup requires an exact account and technician; multiple jobs remain ambiguous',()=>{
+ const rows=[{jobId:'1',jobNumber:'123456',accountNumber:'0012-3456',techId:'TECH'},{jobId:'2',jobNumber:'123457',accountNumber:'00123456',techId:'OTHER'},{jobId:'3',jobNumber:'123458',accountNumber:'99999999',techId:'TECH'}];
+ assert.equal(exactQcMatches(rows,{accountNumber:'00123456',techId:'TECH'}).length,1);
+ assert.equal(exactQcMatches(rows,{accountNumber:'123456',techId:'TECH'}).length,0);
+ assert.equal(exactQcMatches(rows,{accountNumber:'00123456',techId:'TECH',jobNumber:'999999'}).length,0);
+ rows.push({...rows[0],jobId:'4',jobNumber:'222222'});assert.equal(exactQcMatches(rows,{accountNumber:'00123456',techId:'TECH'}).length,2);
+ assert.equal(exactQcMatches([{jobId:'1',jobNumber:'123456',techId:'TECH'}],{accountNumber:'00123456',techId:'TECH'}).length,0);
 });

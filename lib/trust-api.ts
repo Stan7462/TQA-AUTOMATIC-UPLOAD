@@ -7,6 +7,9 @@ export type TrustQcRow = {
   id: string;
   rootSubmissionId: string;
   jobNumber: string;
+  accountNumber?: string | null;
+  address?: string | null;
+  inspectedBy?: string | null;
   techId: string;
   screenshotId: string;
   photoIds: string;
@@ -77,14 +80,18 @@ export function trustQc(request: Request, row: TrustQcRow, includeScreenshot = t
   const base = requestUrl.origin.replace(/\/$/, "");
   const ids = JSON.parse(row.photoIds) as unknown;
   if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && photoIdPattern.test(id))) throw new Error("Invalid QC photos");
+  const hasScreenshot = Boolean(row.screenshotId);
   const photos = [
-    ...(includeScreenshot ? [{ id: row.screenshotId, kind: "account_screenshot" as const, order: 0 }] : []),
-    ...ids.map((id, index) => ({ id: id as string, kind: "live_photo" as const, order: index + (includeScreenshot ? 1 : 0) })),
+    ...(includeScreenshot && hasScreenshot ? [{ id: row.screenshotId, kind: "account_screenshot" as const, order: 0 }] : []),
+    ...ids.map((id, index) => ({ id: id as string, kind: "live_photo" as const, order: index + (includeScreenshot && hasScreenshot ? 1 : 0) })),
   ];
-  if (!photoIdPattern.test(row.screenshotId)) throw new Error("Invalid QC screenshot");
+  if (hasScreenshot && !photoIdPattern.test(row.screenshotId)) throw new Error("Invalid QC screenshot");
   return {
     id: row.id,
     jobNumber: row.jobNumber,
+    accountNumber: row.accountNumber ?? null,
+    address: row.address ?? null,
+    inspectedBy: row.inspectedBy ?? null,
     techId: row.techId,
     reviewStatus: row.status,
     workflow: row.trustUploadKind,
@@ -105,17 +112,17 @@ export function trustQc(request: Request, row: TrustQcRow, includeScreenshot = t
   };
 }
 
-export const trustQcSelect = "id, COALESCE(root_submission_id, id) AS rootSubmissionId, tech_id AS techId, job_number AS jobNumber, screenshot_id AS screenshotId, photo_ids AS photoIds, status, review_note AS reviewNote, catalyst_failures AS catalystFailures, trust_upload_kind AS trustUploadKind, catalyst_observation_id AS catalystObservationId, catalyst_observation_type AS catalystObservationType, submitted_at AS submittedAt, reviewed_at AS reviewedAt, trust_upload_status AS trustUploadStatus, trust_uploaded_at AS trustUploadedAt, trust_external_reference AS trustExternalReference, trust_upload_error AS trustUploadError, trust_upload_attempts AS trustUploadAttempts";
+export const trustQcSelect = "id, COALESCE(root_submission_id, id) AS rootSubmissionId, tech_id AS techId, job_number AS jobNumber, account_number AS accountNumber, address, inspected_by AS inspectedBy, screenshot_id AS screenshotId, photo_ids AS photoIds, status, review_note AS reviewNote, catalyst_failures AS catalystFailures, trust_upload_kind AS trustUploadKind, catalyst_observation_id AS catalystObservationId, catalyst_observation_type AS catalystObservationType, submitted_at AS submittedAt, reviewed_at AS reviewedAt, trust_upload_status AS trustUploadStatus, trust_uploaded_at AS trustUploadedAt, trust_external_reference AS trustExternalReference, trust_upload_error AS trustUploadError, trust_upload_attempts AS trustUploadAttempts";
 
 // The first Catalyst Fail remains uploadable after the technician replaces the
 // live row, even if earlier attempts were rejected without a Catalyst upload.
-export const trustQcSource = `(SELECT id, tenant_id, root_submission_id, attempt_number, rejection_upload_mode, tech_id, job_number, screenshot_id, photo_ids, status, review_note, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, submitted_at, reviewed_at, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id FROM qc_submissions UNION ALL SELECT submission_id AS id, tenant_id, root_submission_id, attempt_number, rejection_upload_mode, tech_id, job_number, screenshot_id, photo_ids, status, review_note, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, submitted_at, reviewed_at, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id FROM qc_submission_attempts WHERE trust_upload_kind = 'observation' AND rejection_upload_mode = 'catalyst' AND status = 'rejected' AND catalyst_failures IS NOT NULL) AS catalyst_qcs`;
-export const trustQcEligible = "((status = 'approved' AND (trust_upload_kind = 'observation' OR catalyst_observation_id IS NOT NULL)) OR (status = 'rejected' AND trust_upload_kind = 'observation' AND rejection_upload_mode = 'catalyst' AND catalyst_failures IS NOT NULL))";
+export const trustQcSource = `(SELECT id, tenant_id, root_submission_id, attempt_number, rejection_upload_mode, tech_id, job_number, account_number, address, inspected_by, screenshot_id, photo_ids, status, review_note, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, submitted_at, reviewed_at, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id FROM qc_submissions UNION ALL SELECT submission_id AS id, tenant_id, root_submission_id, attempt_number, rejection_upload_mode, tech_id, job_number, account_number, address, inspected_by, screenshot_id, photo_ids, status, review_note, catalyst_failures, trust_upload_kind, catalyst_observation_id, catalyst_observation_type, submitted_at, reviewed_at, trust_upload_status, trust_uploaded_at, trust_external_reference, trust_upload_error, trust_upload_attempts, trust_last_attempt_at, trust_uploaded_by_key_id FROM qc_submission_attempts WHERE trust_upload_kind = 'observation' AND rejection_upload_mode = 'catalyst' AND status = 'rejected' AND catalyst_failures IS NOT NULL) AS catalyst_qcs`;
+export const trustQcEligible = "((LENGTH(TRIM(job_number)) > 0 OR LENGTH(TRIM(COALESCE(account_number,''))) > 0) AND ((status = 'approved' AND (trust_upload_kind = 'observation' OR catalyst_observation_id IS NOT NULL)) OR (status = 'rejected' AND trust_upload_kind = 'observation' AND rejection_upload_mode = 'catalyst' AND catalyst_failures IS NOT NULL)))";
 // Keep approved corrections visible when an older extension confirmed the
 // original Fail from Catalyst's save toast but could not recover its completed
 // observation ID. They cannot upload until that ID is verified and linked.
 export const trustQcQueueVisible = `(${trustQcEligible} OR (
-  status = 'approved' AND trust_upload_kind = 'follow_up' AND catalyst_observation_id IS NULL
+  status = 'approved' AND trust_upload_kind = 'follow_up' AND catalyst_observation_id IS NULL AND (LENGTH(TRIM(job_number)) > 0 OR LENGTH(TRIM(COALESCE(account_number,''))) > 0)
   AND trust_upload_status IN ('ready', 'failed')
   AND EXISTS (
     SELECT 1 FROM qc_submission_attempts AS original_fail

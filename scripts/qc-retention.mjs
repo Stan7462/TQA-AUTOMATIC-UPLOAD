@@ -20,7 +20,7 @@ function photoIds(row) {
   let livePhotos;
   try { livePhotos = JSON.parse(row.photo_ids); }
   catch { return null; }
-  const ids = [row.screenshot_id, ...(Array.isArray(livePhotos) ? livePhotos : [])];
+  const ids = [...(row.screenshot_id?[row.screenshot_id]:[]), ...(Array.isArray(livePhotos) ? livePhotos : [])];
   return ids.every((id) => typeof id === "string" && PHOTO_ID.test(id)) ? ids : null;
 }
 

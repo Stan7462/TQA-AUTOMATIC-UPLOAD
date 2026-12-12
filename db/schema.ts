@@ -29,6 +29,8 @@ export const qcSubmissions = sqliteTable("qc_submissions", {
   techId: text("tech_id").notNull(),
   jobNumber: text("job_number").notNull().default(""),
   address: text("address"),
+  accountNumber: text("account_number"),
+  inspectedBy: text("inspected_by"),
   screenshotId: text("screenshot_id").notNull(),
   photoIds: text("photo_ids").notNull(),
   status: text("status").notNull().default("pending"),

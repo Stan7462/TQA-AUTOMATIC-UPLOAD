@@ -1,11 +1,11 @@
 "use client";
 /* eslint-disable @next/next/no-html-link-for-pages -- vinext's client Link router currently throws in production; native links keep admin navigation reliable. */
 import { useCallback, useEffect, useState } from "react";
-import { Archive, ClipboardCheck, Database, Settings2 } from "lucide-react";
+import { Archive, ClipboardCheck, Database, Settings2, Camera } from "lucide-react";
 import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import { fiscalMonthBounds, fiscalMonthKey } from "@/lib/fiscal-month";
 
-export default function AdminNav({ active }: { active: "records" | "approvals" | "history" | "settings" }) {
+export default function AdminNav({ active }: { active: "records" | "approvals" | "history" | "settings" | "inspect" }) {
   const [pendingCount, setPendingCount] = useState(0);
   const loadPendingCount = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -22,5 +22,6 @@ export default function AdminNav({ active }: { active: "records" | "approvals" |
     <a href="/captures?queue=pending" className={active === "approvals" ? "active" : ""} aria-current={active === "approvals" ? "page" : undefined}><ClipboardCheck size={17}/> QC approvals{pendingCount > 0 && <span className="admin-notification-badge" aria-label={`${pendingCount} QCs need review`}>{pendingCount > 99 ? "99+" : pendingCount}</span>}</a>
     <a href="/history" className={active === "history" ? "active" : ""} aria-current={active === "history" ? "page" : undefined}><Archive size={17}/> QC History</a>
     <a href="/settings" className={active === "settings" ? "active" : ""} aria-current={active === "settings" ? "page" : undefined}><Settings2 size={17}/> Settings</a>
+    <a href="/inspect" className={`admin-inspect-link${active === "inspect" ? " active" : ""}`} aria-current={active === "inspect" ? "page" : undefined}><Camera size={18}/> Inspect for technician</a>
   </nav>;
 }

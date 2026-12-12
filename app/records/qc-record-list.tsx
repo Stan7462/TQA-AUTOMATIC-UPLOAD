@@ -1,4 +1,6 @@
 "use client";
+import QcInspectionBadge from "@/app/qc-inspection-badge";
+import {qcIdentityLabel, matchesQcSubmittedBy} from "@/lib/qc-identity";
 /* eslint-disable @next/next/no-html-link-for-pages -- vinext's client Link router currently throws in production; native links keep navigation reliable. */
 
 import QcFeedbackStatus from "@/app/qc-feedback-status";
@@ -15,7 +17,7 @@ import { fiscalMonthBounds, fiscalMonthKey } from "@/lib/fiscal-month";
 
 export type RecordView = "all" | "needs-review" | "approved";
 type Status = "pending" | "approved" | "rejected";
-type Submission = { id: string; techId: string; jobNumber: string; screenshotId: string; photoIds: string[]; status: Status; correctionPending: number; attemptNumber: number; submittedAt: number; reviewedAt: number | null; reviewNote: string | null;feedbackAcknowledgedAt?:number|null; catalystObservationType?:string|null; rejectionUploadMode?:string;trustUploadStatus: "ready" | "failed" | "uploaded"; trustUploadedAt: number | null };
+type Submission = { address?:string|null; id: string; techId: string; jobNumber: string; accountNumber?:string|null; inspectedBy?:string|null; screenshotId: string; photoIds: string[]; status: Status; correctionPending: number; attemptNumber: number; submittedAt: number; reviewedAt: number | null; reviewNote: string | null;feedbackAcknowledgedAt?:number|null; catalystObservationType?:string|null; rejectionUploadMode?:string;trustUploadStatus: "ready" | "failed" | "uploaded"; trustUploadedAt: number | null };
 const pages: Record<RecordView, { title: string; status: "all" | Status; description: string }> = {
   all: { title: "All records", status: "all", description: "Every technician QC, including pending, approved, and rejected submissions." },
   "needs-review": { title: "Needs review", status: "pending", description: "Technician QCs waiting for your decision." },
@@ -24,7 +26,7 @@ const pages: Record<RecordView, { title: string; status: "all" | Status; descrip
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function PhotoStrip({ item }: { item: Submission }) {
-  const photos = [{ id: item.screenshotId, label: "Account screenshot" }, ...item.photoIds.map((id, index) => ({ id, label: `QC photo ${index + 1}` }))];
+  const photos = [...(item.screenshotId?[{ id: item.screenshotId, label: "Account screenshot" }]:[]), ...item.photoIds.map((id, index) => ({ id, label: `QC photo ${index + 1}` }))];
   return <div data-photo-gallery className="qc-record-photos" aria-label={`Photos for job ${item.jobNumber || "unknown"}`}>
     {photos.map((photo) => <button key={photo.id} type="button" aria-label={`Enlarge ${photo.label.toLowerCase()} for job ${item.jobNumber || "unknown"}`} title={photo.label}><img src={`/api/captures/${photo.id}`} alt={photo.label} loading="lazy"/></button>)}
   </div>;
@@ -79,10 +81,10 @@ export default function QcRecordList({ view, historyMode = false }: { view: Reco
     const range = filters.month ? fiscalMonthBounds(filters.month) : null;
     const filtered = items.filter(item => selectedId ? item.id === selectedId :
       (!range || (item.submittedAt >= range.start && item.submittedAt < range.end)) &&
-      matchesQcUploadType(item,filters.uploadType) &&
+      matchesQcSubmittedBy(item,filters.submittedBy) && matchesQcUploadType(item,filters.uploadType) &&
       (!filters.tech || filters.tech === item.techId) &&
       (filters.status === "all" || (filters.status === "rejected" ? item.status === "rejected" || (item.attemptNumber > 1 && item.status === "approved" && item.trustUploadStatus !== "uploaded") : filters.status === "fixed" ? item.status === "rejected" && item.correctionPending === 1 : filters.status === "uploaded" ? item.status === "approved" && item.trustUploadStatus === "uploaded" : filters.status === "approved" ? item.status === "approved" && item.trustUploadStatus !== "uploaded" : filters.status === item.status)) &&
-      `${item.techId} ${item.jobNumber}`.toLowerCase().includes(search));
+      `${item.techId} ${item.jobNumber} ${item.accountNumber ?? ""} ${item.address ?? ""}`.toLowerCase().includes(search));
     return Object.entries(Object.groupBy(filtered, item => item.techId)).sort((a,b) => collator.compare(a[0],b[0]));
   }, [items, filters, selectedId]);
   const shown = groups.reduce((count, [, group]) => count + (group?.length ?? 0), 0);
@@ -118,7 +120,7 @@ export default function QcRecordList({ view, historyMode = false }: { view: Reco
       {!selectedId && <QcFilterBar value={filters} onChange={setFilters} techIds={items.map(item => item.techId)} currentMonthOnly={!historyMode} monthRequired={historyMode}/>}
       <div className="qc-record-toolbar"><span>{loading ? "Loading…" : `${shown} ${shown === 1 ? "QC" : "QCs"}`}</span></div>
       {error && <p className="form-error" role="alert">{error}</p>}
-      {(loading || !ready) && !items.length ? <div className="qc-empty">Loading QC records…</div> : !shown ? <div className="qc-empty">{error ? "QC records could not load." : "No QCs match these filters."}</div> : <div className="qc-record-groups">{groups.map(([techId, group]) => <section className="qc-record-group" key={techId}><h2>Tech {techId} <small>{group?.length} {group?.length === 1 ? "QC" : "QCs"}</small></h2><div className="qc-record-rows">{group?.map((item) => <article className="qc-record-row" key={item.id}><div className="qc-record-meta"><div className="qc-record-line"><strong>Job {item.jobNumber || "—"}</strong><span className={`qc-status ${item.status}`}>{item.status === "pending" ? "Needs review" : item.status === "approved" ? "Approved" : "Rejected"}</span><FailedQcUploadBadge {...item}/><QcUploadTypeBadge {...item}/><QcFeedbackStatus {...item}/>{historyMode && <span className="qc-trust-status">View only</span>}{item.status === "approved" && <span className={`qc-trust-status ${item.trustUploadStatus}`}>Catalyst: {item.trustUploadStatus === "uploaded" ? "Uploaded" : item.trustUploadStatus === "failed" ? "Retry needed" : "Ready"}</span>}</div><small>Tech {item.techId} · {new Date(item.submittedAt).toLocaleString()}</small>{item.reviewNote && <span className="qc-record-note" title={item.reviewNote}>Note: {item.reviewNote}</span>}{!historyMode && item.status === "pending" && <a className="qc-record-review" href={`/captures?qc=${item.id}`}>Review QC <ChevronRight size={15}/></a>}</div><PhotoStrip item={item}/></article>)}</div></section>)}</div>}
+      {(loading || !ready) && !items.length ? <div className="qc-empty">Loading QC records…</div> : !shown ? <div className="qc-empty">{error ? "QC records could not load." : "No QCs match these filters."}</div> : <div className="qc-record-groups">{groups.map(([techId, group]) => <section className="qc-record-group" key={techId}><h2>Tech {techId} <small>{group?.length} {group?.length === 1 ? "QC" : "QCs"}</small></h2><div className="qc-record-rows">{group?.map((item) => <article className="qc-record-row" key={item.id}><div className="qc-record-meta"><div className="qc-record-line"><strong>{qcIdentityLabel(item)}</strong><span className={`qc-status ${item.status}`}>{item.status === "pending" ? "Needs review" : item.status === "approved" ? "Approved" : "Rejected"}</span><QcInspectionBadge {...item}/><FailedQcUploadBadge {...item}/><QcUploadTypeBadge {...item}/><QcFeedbackStatus {...item}/>{historyMode && <span className="qc-trust-status">View only</span>}{item.status === "approved" && <span className={`qc-trust-status ${item.trustUploadStatus}`}>Catalyst: {item.trustUploadStatus === "uploaded" ? "Uploaded" : item.trustUploadStatus === "failed" ? "Retry needed" : "Ready"}</span>}</div><small>Tech {item.techId} · {new Date(item.submittedAt).toLocaleString()}</small>{item.reviewNote && <span className="qc-record-note" title={item.reviewNote}>Note: {item.reviewNote}</span>}{!historyMode && item.status === "pending" && <a className="qc-record-review" href={`/captures?qc=${item.id}`}>Review QC <ChevronRight size={15}/></a>}</div><PhotoStrip item={item}/></article>)}</div></section>)}</div>}
     </div>
     </div>
   </AdminShell>;
