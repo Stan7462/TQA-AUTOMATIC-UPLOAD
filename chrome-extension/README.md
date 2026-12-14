@@ -16,6 +16,8 @@ No match or multiple matches are reported as failed for manual review. If any ph
 
 After Catalyst confirms **Observation Saved** for a rejected QC, failure to find its completed observation ID no longer stops the batch. The Fail is reported to TQA and the queue continues. A later approved correction remains blocked until that completed observation ID is linked from the extension. This exception applies only after the save confirmation; uncertain or partial observations still stop for review.
 
+When Catalyst returns duplicate rows for the same job and Tech ID, the uploader selects the greatest internal Catalyst Job ID and continues. When an account-number-only QC matches different jobs for the same technician, it selects the greatest job number; a duplicate of that selected job is resolved by the greatest internal Job ID. Rows belonging to another Tech ID remain excluded.
+
 This extension has not been run against a live Catalyst upload during development. Verify one approved QC end to end before running a large queue; Catalyst may change its page structure or upload confirmation UI.
 
 Version 0.7.1 refreshes the queue after successful uploads and picks up newly unlocked approved Fix follow-ups during the same run. Technicians can redo before the first Fail uploads. Only the first Fail and final approved Fix are sent; rejected intermediate attempts remain in TQA history. Reload or update the extension to use this behavior.

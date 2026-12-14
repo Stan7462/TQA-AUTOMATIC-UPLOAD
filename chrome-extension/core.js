@@ -20,6 +20,17 @@ export function exactQcMatches(rows, qc) {
     && /^\d{1,6}$/.test(String(row.jobNumber).trim()));
 }
 
+export function preferredQcMatch(rows, qc) {
+  const matches = exactQcMatches(rows, qc);
+  if (!matches.length) return { match: null, matches };
+  const ranked = [...matches].sort((left, right) => {
+    const jobOrder = String(right.jobNumber ?? "").localeCompare(String(left.jobNumber ?? ""), undefined, { numeric: true });
+    if (jobOrder) return jobOrder;
+    return String(right.jobId ?? "").localeCompare(String(left.jobId ?? ""), undefined, { numeric: true });
+  });
+  return { match: ranked[0], matches };
+}
+
 export function orderedPhotos(qc) {
   return [...qc.photos].sort((a, b) => a.order - b.order);
 }
